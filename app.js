@@ -5,13 +5,17 @@ import { teacherSvg, getContextualTeacherData } from './teacher-avatar.js';
 import { renderBookLesson, BOOK_PAGES } from './lessons-book.js';
 import { renderLabShell, mountLabSimulation, destroyLab, recordColumns } from './labs.js';
 import { renderGamesHub, renderGamePage, mountActiveGame, evaluateGameSubmit, updateBoatSimulation, renderBoatHistoryHtml, destroyGames, gameMeta } from './games.js';
-import { renderStudentDashboard, renderTeacherDashboard, renderCertificatePage, downloadCertificatePdf, alAqsaCrestSvg } from './certificates.js';
+import { renderStudentDashboard, renderCertificatePage, downloadCertificatePdf, alAqsaCrestSvg } from './certificates.js';
+import { renderVisualToDataUrl, hydrateVisuals3d } from './visuals3d.js';
+import { renderTestsHub, renderQuizPage, mountQuizRunner, destroyQuizRunner, gradeQuizAttempt, getAllQuestions, quizConfig as resolveQuizConfig, bankItems as resolveBankItems } from './quizzes.js';
+import { renderTeacherDashboard } from './teacher-dashboard.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const main = $('#content');
 const dialog = $('#dialog');
 const key = 'static-fluids-v1';
+
 const defaults = () => ({
   active: '',
   theme: 'dark',
@@ -20,17 +24,38 @@ const defaults = () => ({
   hideGuide: false,
   volume: 0.8,
   profiles: {},
-  settings: { pass: 70, attempts: 3, open: true, hidden: [] },
+  classes: [],
+  customQuestions: [],
+  customQuizzes: [],
+  notifications: [],
+  settings: {
+    pass: 70,
+    attempts: 3,
+    open: true,
+    hidden: [],
+    custom: {},
+    mastery: { developing: 55, proficient: 75, extending: 90 }
+  },
   assignments: []
 });
 
 let data;
-try { data = { ...defaults(), ...JSON.parse(localStorage.getItem(key) || '{}') }; } catch { data = defaults(); }
+try {
+  const parsed = JSON.parse(localStorage.getItem(key) || '{}');
+  data = {
+    ...defaults(),
+    ...parsed,
+    settings: { ...defaults().settings, ...(parsed.settings || {}), mastery: { ...defaults().settings.mastery, ...(parsed.settings?.mastery || {}) } }
+  };
+} catch {
+  data = defaults();
+}
 try { Object.assign(data, JSON.parse(localStorage.getItem('fluids-display') || '{}')); } catch {}
 
 const newProfile = name => ({
   name,
   avatar: 'diver',
+  classId: '',
   notes: {},
   stages: {},
   records: [[], [], []],
@@ -39,17 +64,34 @@ const newProfile = name => ({
   boatAttempts: [],
   project: {},
   messages: [],
-  activityLog: []
+  activityLog: [],
+  studySeconds: 0
 });
 
 let guest = newProfile('مستكشف الموائع');
-let bookPage = 0, activePage = '', quizResult = null, gameSession = null, liveTimer, boatBlocks = 0;
+let bookPage = 0, activePage = '', liveTimer, boatBlocks = 0;
 let teacherExpanded = false, teacherHintShown = false;
 let serverMode = false, serverRole = null, serverProfile = null, serverId = null, serverProfiles = {}, syncQueue = Promise.resolve();
 let teacherSession = false, selectedStudent = '';
+let teacherTab = 'overview', teacherSearch = '', teacherClassFilter = 'all', teacherTierFilter = 'all';
+let gameFilterLesson = 'all', gameFilterDiff = 'all';
+let gameSession = null;
 let currentRecord = [];
 let boatResult = { draft: 0, mass: 0.4, sunk: false, freeboard: 0.04 };
 let quizStarted = 0;
+
+// Quiz runner state
+const quizState = {
+  quizMode: 'training',
+  quizResult: null,
+  quizDrafts: (() => { try { return JSON.parse(sessionStorage.getItem('fluids-quiz-drafts') || '{}'); } catch { return {}; } })(),
+  quizIndex: 0,
+  quizReviewScreen: false,
+  quizTimerEnabled: false,
+  quizTimeLeft: 300,
+  trainingChecked: {},
+  quizShowHint: false
+};
 
 const profile = () => (serverMode ? serverProfile || guest : data.profiles[data.active] || guest);
 const signedIn = () => (serverMode ? serverRole === 'student' : Boolean(data.active));
@@ -58,7 +100,13 @@ function logActivity(label) {
   const p = profile();
   p.activityLog ||= [];
   p.activityLog.push({ label, at: Date.now() });
-  if (p.activityLog.length > 30) p.activityLog = p.activityLog.slice(-30);
+  if (p.activityLog.length > 40) p.activityLog = p.activityLog.slice(-40);
+}
+
+function pushNotification(title, body, kind = 'info') {
+  data.notifications ||= [];
+  data.notifications.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()), title, body, kind, at: Date.now(), read: false });
+  if (data.notifications.length > 50) data.notifications = data.notifications.slice(-50);
 }
 
 configureAudio({
@@ -88,8 +136,8 @@ function pushClass() {
 async function loadClass() {
   const result = await request('class', {});
   serverProfiles = result.profiles;
-  data.settings = result.settings;
-  data.assignments = result.assignments;
+  data.settings = { ...defaults().settings, ...(result.settings || {}) };
+  data.assignments = result.assignments || [];
   teacherSession = true;
 }
 
@@ -101,8 +149,8 @@ async function connectServer() {
     serverRole = session.role;
     serverProfile = session.profile;
     serverId = session.id;
-    data.settings = session.settings;
-    data.assignments = session.assignments;
+    data.settings = { ...defaults().settings, ...(session.settings || {}) };
+    data.assignments = session.assignments || [];
     if (serverRole === 'teacher' && current() === 'teacher') await loadClass();
     render();
   } catch {}
@@ -123,6 +171,23 @@ function save() {
     notify('تعذّر حفظ البيانات على هذا الجهاز.');
   }
 }
+
+function saveQuizDrafts() {
+  try {
+    sessionStorage.setItem('fluids-quiz-drafts', JSON.stringify(quizState.quizDrafts));
+  } catch {}
+}
+
+// Track genuine study engagement time (every 20s while page visible on learning routes)
+setInterval(() => {
+  if (document.hidden) return;
+  const r = current();
+  if (['lesson', 'labs', 'play', 'quiz'].includes(r)) {
+    const p = profile();
+    p.studySeconds = (p.studySeconds || 0) + 20;
+    save();
+  }
+}, 20000);
 
 function notify(message) {
   const live = $('#live');
@@ -192,7 +257,7 @@ const progress = (p, i) => Math.round((((p.stages[i]?.length || 0) + Number(Bool
 const completion = p => Math.round(lessons.reduce((sum, _, i) => sum + progress(p, i), 0) / 3);
 const points = p =>
   lessons.filter((_, i) => lessonDone(p, i)).length * 100 +
-  p.records.filter(r => r.length >= 3).length * 35 +
+  (p.records || []).filter(r => r.length >= 3).length * 35 +
   Object.values(p.games || {}).reduce((a, b) => a + b, 0) +
   (passed(p, 'final') ? 150 : 0);
 
@@ -201,7 +266,7 @@ const section = body => `<section class="wrap section">${body}</section>`;
 const localNotice = () =>
   serverMode
     ? '<p class="muted">تُحفظ بيانات الحساب على خادم المنصة بعد تسجيل الدخول.</p>'
-    : '<p class="muted">وضع العرض المحلي · تحفظ النتائج في متصفح هذا الجهاز. استخدم اسم عرض تجريبي.</p>';
+    : '<p class="muted">وضع التدريب المحلي · تحفظ النتائج والتقدم في متصفح هذا الجهاز (متوافق بالكامل مع GitHub Pages).</p>';
 
 function shell() {
   document.body.classList.toggle('light', data.theme === 'light');
@@ -353,201 +418,8 @@ function home() {
     `)}`;
 }
 
-// Quiz & Assessment Rendering
-function quizConfig(id) {
-  if (id === 'final') return ['الاختبار النهائي للوحدة', finalQuestions, true];
-  const [mode, s, j] = id.split('-'), group = questions[Number(s)];
-  if (!group) return null;
-  if (mode === 'pre') return ['التعلّم القبلي', group.slice(0, 2), false];
-  if (mode === 'goal') return ['تقويم بنائي · ' + lessons[s].goals[j], group.filter(q => q.goal === Number(j)).slice(0, 2), false];
-  if (mode === 'dok') return ['التعلّم المتمايز · DOK ' + j, group.filter(q => q.dok === Number(j)), false];
-  if (mode === 'lesson') return ['اختبار نهاية الدرس · ' + lessons[s].station, group.slice(1, 8), true];
-  return null;
-}
-
-function bankItems(id, config) {
-  return config[1]
-    .filter(q => id === 'final' || !data.settings.hidden.includes(q.id))
-    .map(q => ({ ...q, ...(data.settings.custom?.[q.id] || {}) }));
-}
-
-function questionControls(q, i) {
-  const task = responseTasks[q.id];
-  if (task) {
-    return `<div class="options">${task.labels
-      .map((label, j) =>
-        task.choices.length
-          ? `<label class="field">${label}<select required name="q${i}-${j}"><option value="">اختر المطابقة</option>${task.choices.map((choice, k) => `<option value="${k}">${choice}</option>`).join('')}</select></label>`
-          : `<label class="field">${label}<input required name="q${i}-${j}" autocomplete="off"></label>`
-      )
-      .join('')}</div>`;
-  }
-  return q.options
-    ? `<div class="options">${q.options.map((o, j) => `<label class="option"><input required type="radio" name="q${i}" value="${j}"> ${esc(o)}</label>`).join('')}</div>`
-    : `<label class="field">القيمة العددية (تُقبل ضمن هامش الدقة العلمي)<input required name="q${i}" inputmode="decimal" autocomplete="off"></label>`;
-}
-
-const questionIllustration = q =>
-  q.id === '0-7'
-    ? `<svg class="viz" viewBox="0 0 560 190" role="img" aria-label="نقطتان عند عمق واحد في بحيرة متجانسة"><rect width="560" height="190" rx="12" fill="#092739"/><rect x="40" y="50" width="480" height="115" rx="10" fill="#106986"/><path d="M70 112H491" stroke="#b2f0f1" stroke-dasharray="6 6"/><circle cx="160" cy="112" r="8" fill="#ffcc71"/><circle cx="406" cy="112" r="8" fill="#ffcc71"/><text x="160" y="144" fill="#edfaff" text-anchor="middle">أ</text><text x="406" y="144" fill="#edfaff" text-anchor="middle">ب</text></svg>`
-    : '';
-
-function quiz(id) {
-  const config = quizConfig(id);
-  if (!config) return unavailable();
-  const [title, , official] = config;
-  const items = bankItems(id, config);
-  const attempts = profile().attempts[id] || [];
-  const result = quizResult?.id === id ? quizResult : null;
-  const locked = official && (!data.settings.open || attempts.length >= data.settings.attempts);
-
-  const missedLessons = result ? [...new Set(result.items.filter(it => !it.ok).map(it => it.lesson))] : [];
-
-  const content = result
-    ? `<div class="panel stack">
-        <h2>نتيجتك ${result.score}%</h2>
-        <p>${result.passed ? 'أحسنت! حققت درجة النجاح.' : 'راجع التغذية الراجعة ثم أعد المحاولة بعد تثبيت المفاهيم في المختبر.'}</p>
-        <div class="progress"><span style="width:${result.score}%"></span></div>
-        <div class="row">
-          ${locked ? '' : action('retake', 'إعادة المحاولة', 'primary')}
-          ${missedLessons.map(li => link(`labs/${li}`, `راجع مختبر ${lessons[li].station}`, 'small', 'flask')).join('')}
-          ${link('student', 'لوحة الطالب', 'small')}
-          ${audioButton(result.passed ? 'أحسنت! حققت درجة النجاح.' : 'راجع التغذية الراجعة وجرّب المختبر ثم أعد المحاولة.', 'استمع للتغذية الراجعة', result.passed ? 'correct' : 'wrong')}
-        </div>
-      </div>
-      ${section(
-        items
-          .map(
-            (q, i) => `
-          <article class="panel" style="margin-bottom:10px">
-            <b>${i + 1}. ${esc(q.prompt)}</b>
-            <div class="feedback ${result.items[i].ok ? '' : 'incorrect'}">${result.items[i].ok ? '✓ إجابة صحيحة' : 'راجع هذه الإجابة'} · ${esc(q.explain)}</div>
-            <small class="muted">${lessons[q.lesson].goals[q.goal]} · ${q.difficulty} · DOK ${q.dok}</small>
-          </article>`
-          )
-          .join('')
-      )}`
-    : locked
-    ? `<div class="panel stack"><p>${data.settings.open ? 'استُخدمت كل المحاولات المتاحة لهذا الاختبار.' : 'الاختبارات الرسمية مغلقة حاليًا من لوحة المعلمة.'}</p>${link('student', 'عرض سجل النتائج', 'small')}</div>`
-    : items.length
-    ? `<form class="panel" data-form="quiz">
-        ${items
-          .map(
-            (q, i) => `
-          <fieldset class="question">
-            <legend>${i + 1}. ${esc(q.prompt)}</legend>
-            <div class="row" style="margin-bottom:7px">
-              <small class="muted">${q.difficulty} · DOK ${q.dok}</small>
-              ${audioButton(q.prompt, 'استمع للسؤال', `question-${q.id}`)}
-            </div>
-            ${questionIllustration(q)}
-            ${questionControls(q, i)}
-          </fieldset>`
-          )
-          .join('')}
-        <button class="btn primary">أرسل إجاباتي للتصحيح</button>
-      </form>`
-    : '<p class="panel">لا توجد أسئلة مفعّلة لهذا التقويم.</p>';
-
-  return (
-    banner(
-      'القياس والتقويم',
-      title,
-      official ? `المحاولات ${attempts.length} من ${data.settings.attempts} · درجة النجاح ${data.settings.pass}%` : 'تدريب بنائي مفتوح الوقت مع تغذية راجعة علمية بعد الإرسال.'
-    ) + section(content)
-  );
-}
-
-function tests() {
-  return (
-    banner('القياس والتقويم', 'الاختبارات والتقويم الشامل', 'تُصحّح الأسئلة تلقائيًا دون كشف الإجابة مسبقًا، مع اقتراح مراجعة مخصصة عند الحاجة.') +
-    section(`
-      <div class="grid">
-        ${lessons
-          .map(
-            (l, i) => `
-          <article class="panel stack">
-            <h3>${l.title}</h3>
-            <p class="muted">${(profile().attempts[`lesson-${i}`] || []).length} محاولات مسجّلة</p>
-            <div class="row">
-              ${link(`quiz/lesson-${i}`, 'اختبار الدرس', 'primary', 'check')}
-              ${link(`quiz/dok-${i}-3`, 'تحدّي DOK 3', 'small', 'compass')}
-            </div>
-          </article>`
-          )
-          .join('')}
-      </div>
-      <article class="panel row between" style="margin-top:18px">
-        <div>
-          <h3>الاختبار النهائي الشامل للوحدة</h3>
-          <p class="muted">٢٠ سؤالًا تغطي المحطات الثلاث بمستويات DOK 1–3</p>
-        </div>
-        ${link('quiz/final', 'افتح الاختبار النهائي', 'primary', 'check')}
-      </article>
-    `)
-  );
-}
-
-const numeric = input =>
-  String(input)
-    .trim()
-    .replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) - (c.charCodeAt(0) >= 1776 ? 1776 : 1632)))
-    .replace(/[٬,]/g, '')
-    .replace('٫', '.');
-
-async function submitQuiz(form, id) {
-  const config = quizConfig(id), items = bankItems(id, config), official = config[2];
-  const p = profile();
-  const prior = p.attempts[id] || [];
-  if (!items.length || (official && (!data.settings.open || prior.length >= data.settings.attempts))) return;
-
-  const values = new FormData(form);
-  const answers = items.map((q, i) => {
-    const task = responseTasks[q.id];
-    return task ? task.labels.map((_, j) => String(values.get(`q${i}-${j}`) || '').trim()).join('|') : numeric(values.get('q' + i) || '');
-  });
-
-  if (serverMode && serverRole === 'student' && serverId) {
-    const button = $('button:not([type])', form);
-    button.disabled = true;
-    try {
-      await syncQueue;
-      const { attempt } = await request('grade', { id, answers, elapsed: Math.round((Date.now() - quizStarted) / 1000) });
-      p.attempts[id] = [...prior, attempt].slice(0, 100);
-      quizResult = attempt;
-      render();
-      window.scrollTo(0, 0);
-      if (attempt.passed) celebrate('أحسنت، حققت درجة النجاح!');
-    } catch (e) {
-      notify(e.message);
-    } finally {
-      button.disabled = false;
-    }
-    return;
-  }
-
-  const outcomes = items.map((q, i) => ({ id: q.id, lesson: q.lesson, goal: q.goal, ok: checkResponse(q, answers[i]) }));
-  const score = Math.round((outcomes.filter(r => r.ok).length / outcomes.length) * 100);
-  const result = {
-    id,
-    date: Date.now(),
-    score,
-    passed: score >= data.settings.pass,
-    elapsed: Math.max(1, Math.round((Date.now() - quizStarted) / 1000)),
-    items: outcomes
-  };
-  p.attempts[id] = [...prior, result].slice(0, 100);
-  quizResult = result;
-  logActivity(`اختبار (${config[0]}): ${score}%`);
-  save();
-  render();
-  window.scrollTo(0, 0);
-  if (result.passed) celebrate('أحسنت، حققت درجة النجاح!');
-  else playSfx('wrong');
-}
-
 const allAttempts = p => Object.values(p.attempts || {}).flat().sort((a, b) => a.date - b.date);
-const officialAttempts = p => allAttempts(p).filter(a => a.id === 'final' || a.id.startsWith('lesson-'));
+const officialAttempts = p => allAttempts(p).filter(a => a.id === 'final' || a.id.startsWith('lesson-') || a.id.startsWith('custom-'));
 const average = attempts => (attempts.length ? Math.round(attempts.reduce((sum, a) => sum + a.score, 0) / attempts.length) : null);
 const percent = value => (value === null ? '—' : value + '%');
 
@@ -572,7 +444,7 @@ function reportHtml(p) {
         attempts.length
           ? `<div class="chart" role="img" aria-label="درجات المحاولات بالترتيب الزمني">${attempts.slice(-20).map(a => `<div class="bar" style="height:${Math.max(4, a.score)}%" title="${a.score}%"></div>`).join('')}</div>
              <div class="scroller"><table><thead><tr><th>الاختبار</th><th>النتيجة</th><th>الوقت</th><th>التاريخ</th></tr></thead><tbody>${attempts
-               .map(a => `<tr><td>${quizConfig(a.id)[0]}</td><td>${a.score}%</td><td>${a.elapsed} s</td><td>${date(a.date)}</td></tr>`)
+               .map(a => `<tr><td>${esc(resolveQuizConfig(a.id, data)?.[0] || a.id)}</td><td>${a.score}%</td><td>${a.elapsed} s</td><td>${date(a.date)}</td></tr>`)
                .join('')}</tbody></table></div>`
           : '<p class="muted">يظهر الرسم البياني بعد إتمام أول اختبار رسمي.</p>'
       }
@@ -730,7 +602,6 @@ function unavailable() {
   return banner('عالم الموائع السكونية', 'الصفحة غير متاحة') + section(link('', 'العودة إلى الرئيسية', 'primary'));
 }
 
-// Render Virtual Teacher Dock without covering main forms/buttons
 function renderTeacherDock() {
   const dock = $('#teacher-dock');
   if (!dock) return;
@@ -746,7 +617,7 @@ function renderTeacherDock() {
     gameIdx: idx,
     lessonDoneFn: lessonDone,
     profileObj: profile(),
-    quizResultObj: quizResult
+    quizResultObj: quizState.quizResult
   });
   const audioState = getAudioState();
   const mood = teacherHintShown ? 'hint' : ctx.mood;
@@ -793,14 +664,13 @@ function render() {
   destroyOceanScene();
   destroyLab();
   destroyGames();
+  destroyQuizRunner();
 
   shell();
   const [route, id, index] = path();
   const i = Number(id), j = Number(index);
 
-  if (route === 'lesson' && lessons[i]) {
-    profile().lastLesson = i;
-  }
+  if (route === 'lesson' && lessons[i]) profile().lastLesson = i;
 
   const routes = {
     journey: () => banner('خريطة رحلة التعلم', 'محطات عالم الموائع السكونية', 'اختر محطتك وابدأ القراءة والتجريب والتحدي.') + section(stationCards()),
@@ -811,19 +681,20 @@ function render() {
         : lessons[i]
         ? renderLabShell(i, { profile, esc, audioButton, action, recordTableHtml: recordTable(i), dataHideGuide: data.hideGuide })
         : unavailable(),
-    games: () => renderGamesHub({ profile, link }),
+    games: () => renderGamesHub({ profile, link, filterLesson: gameFilterLesson, filterDiff: gameFilterDiff }),
     play: () => (gameNames[i]?.[j] ? renderGamePage(i, j, { gameSession, profile, audioButton, action, link }) : unavailable()),
-    tests,
-    quiz: () => quiz(id || ''),
+    tests: () => renderTestsHub({ profile, data, quizMode: quizState.quizMode, link }),
+    quiz: () => renderQuizPage({ id: id || '', state: quizState, profile, data, esc, action, link, audioButton }) || unavailable(),
     student: () =>
       renderStudentDashboard(profile(), {
         esc, link, action, signedIn, localNotice, completion, lessonDone, points,
-        officialAttempts, average, percent, metrics, reportHtml: reportHtml(profile()), data, date
+        officialAttempts, average, percent, metrics, reportHtml: reportHtml(profile()), data, date, passed
       }),
     teacher: () =>
       renderTeacherDashboard({
-        teacherSession, selectedStudent, serverMode, serverProfiles, data, esc, action,
-        completion, officialAttempts, average, percent, metrics,
+        teacherSession, selectedStudent, serverMode, serverProfiles, data,
+        teacherTab, teacherSearch, teacherClassFilter, teacherTierFilter,
+        esc, action, completion, officialAttempts, average, percent, metrics, date, points,
         reportHtml: selectedStudent && (serverMode ? serverProfiles : data.profiles)[selectedStudent] ? reportHtml((serverMode ? serverProfiles : data.profiles)[selectedStudent]) : '',
         passed
       }),
@@ -837,6 +708,7 @@ function render() {
 
   main.innerHTML = route ? (Object.hasOwn(routes, route) ? routes[route]() : unavailable()) : home();
 
+  // Mount live 3D scenes & interactive simulations
   if (!route) {
     mountOceanScene($('#ocean-stage'), { lite: data.liteMode, reduce: data.reduce });
   }
@@ -854,16 +726,58 @@ function render() {
         if (gameSession && !gameSession.correct) {
           gameSession.errors++;
           gameSession.feedback = 'انتهى الوقت! أعد المحاولة أو اضغط تحقّق.';
-          gameSession.timeLeft = 45;
+          gameSession.timeLeft = 60;
           playSfx('wrong');
           render();
         }
       }
     });
   }
+  if (route === 'quiz' && id) {
+    mountQuizRunner({
+      state: quizState,
+      $,
+      onTimeOut: () => {
+        notify('انتهى وقت المؤقت الاختياري — تم فتح شاشة مراجعة التسليم.');
+        quizState.quizReviewScreen = true;
+        render();
+      }
+    });
+  }
+
+  // Upgrade 3D visual cards to WebGL cartoon snapshots if enabled
+  requestAnimationFrame(() => hydrateVisuals3d(main, data.liteMode || data.reduce));
 
   renderTeacherDock();
   document.title = (main.querySelector('h1')?.textContent || 'عالم الموائع السكونية') + ' | عالم الموائع السكونية';
+}
+
+function finalizeQuizSubmit(id) {
+  const config = resolveQuizConfig(id, data);
+  if (!config) return;
+  const items = resolveBankItems(id, config, data);
+  const draft = quizState.quizDrafts[id] || {};
+  const result = gradeQuizAttempt({ id, items, draft, settings: data.settings, quizStarted });
+
+  const p = profile();
+  const prior = p.attempts[id] || [];
+  p.attempts[id] = [...prior, result].slice(0, 100);
+  quizState.quizResult = result;
+  quizState.quizReviewScreen = false;
+  delete quizState.quizDrafts[id];
+  saveQuizDrafts();
+
+  logActivity(`إتمام ${config[0]}: ${result.score}%`);
+  pushNotification(
+    `تسليم اختبار: ${p.name}`,
+    `أنهى الطالب ${p.name} «${config[0]}» وحصل على ${result.score}%`,
+    result.passed ? 'info' : 'alert'
+  );
+  save();
+  render();
+  window.scrollTo(0, 0);
+  if (result.passed) celebrate('أحسنت، حققت درجة النجاح!');
+  else playSfx('wrong');
 }
 
 function onRoute() {
@@ -871,8 +785,17 @@ function onRoute() {
   if (route !== activePage) {
     activePage = route;
     bookPage = 0;
-    quizResult = null;
+    quizState.quizResult = null;
+    quizState.quizIndex = 0;
+    quizState.quizReviewScreen = false;
+    quizState.quizShowHint = false;
+    quizState.trainingChecked = {};
     quizStarted = Date.now();
+    const [r, qid] = path();
+    if (r === 'quiz' && qid) {
+      const cfg = resolveQuizConfig(qid, data);
+      quizState.quizMode = cfg?.[2] ? 'official' : 'training';
+    }
     gameSession = null;
     boatBlocks = 0;
     teacherHintShown = false;
@@ -979,7 +902,7 @@ function csv(profiles) {
   for (const p of profiles) {
     const attempts = officialAttempts(p);
     if (!attempts.length) rows.push([p.name, '', '', '', '', completion(p) + '%']);
-    for (const a of attempts) rows.push([p.name, quizConfig(a.id)[0], a.score, a.elapsed, date(a.date), completion(p) + '%']);
+    for (const a of attempts) rows.push([p.name, resolveQuizConfig(a.id, data)?.[0] || a.id, a.score, a.elapsed, date(a.date), completion(p) + '%']);
   }
   const encode = v => '"' + (/^[=+@\-\t\r]/.test(String(v)) ? "'" : '') + String(v).replaceAll('"', '""') + '"';
   const blob = new Blob(['\uFEFF', rows.map(row => row.map(encode).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -1008,6 +931,69 @@ document.addEventListener('click', event => {
     return;
   }
 
+  // Zoom 3D visual modal
+  const zoomBtn = event.target.closest('[data-zoom-vis], [data-zoom-custom]');
+  if (zoomBtn) {
+    const alt = zoomBtn.dataset.zoomAlt || 'شكل علمي ثلاثي الأبعاد';
+    let src = zoomBtn.dataset.zoomCustom || '';
+    if (!src && zoomBtn.dataset.zoomVis) {
+      src = renderVisualToDataUrl(zoomBtn.dataset.zoomVis, Number(zoomBtn.dataset.zoomVariant || 0)) || '';
+    }
+    showDialog('تكبير الشكل العلمي', `${src ? `<img src="${src}" alt="${esc(alt)}" style="width:100%;border-radius:12px">` : ''}<p class="muted">${esc(alt)}</p>`);
+    return;
+  }
+
+  // Games hub filters
+  const flBtn = event.target.closest('[data-game-filter-lesson]');
+  if (flBtn) { gameFilterLesson = flBtn.dataset.gameFilterLesson; render(); return; }
+  const fdBtn = event.target.closest('[data-game-filter-diff]');
+  if (fdBtn) { gameFilterDiff = fdBtn.dataset.gameFilterDiff; render(); return; }
+
+  // Quiz mode switcher
+  const qmBtn = event.target.closest('[data-set-quiz-mode]');
+  if (qmBtn) {
+    quizState.quizMode = qmBtn.dataset.setQuizMode;
+    quizState.quizResult = null;
+    quizState.quizReviewScreen = false;
+    render();
+    return;
+  }
+
+  // Quiz navigation pills
+  const qGoto = event.target.closest('[data-quiz-goto]');
+  if (qGoto) {
+    quizState.quizIndex = Number(qGoto.dataset.quizGoto);
+    quizState.quizReviewScreen = false;
+    quizState.quizShowHint = false;
+    playSfx('click');
+    render();
+    return;
+  }
+
+  // Quiz hotspot image pick
+  const hsBtn = event.target.closest('[data-hotspot-pick]');
+  if (hsBtn && current() === 'quiz') {
+    const [, qid] = path();
+    const cfg = resolveQuizConfig(qid, data);
+    const items = cfg ? resolveBankItems(qid, cfg, data) : [];
+    const activeQ = items[quizState.quizIndex];
+    if (activeQ) {
+      (quizState.quizDrafts[qid] ||= {})[activeQ.id] = hsBtn.dataset.hotspotPick;
+      saveQuizDrafts();
+      playSfx('click');
+      render();
+    }
+    return;
+  }
+
+  // Teacher dashboard tabs
+  const ttBtn = event.target.closest('[data-teacher-tab]');
+  if (ttBtn) {
+    teacherTab = ttBtn.dataset.teacherTab;
+    render();
+    return;
+  }
+
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const id = button.dataset.action;
@@ -1022,21 +1008,9 @@ document.addEventListener('click', event => {
   }
 
   if (route === 'lesson') {
-    if (id.startsWith('book-page-')) {
-      bookPage = Number(id.slice(10));
-      render();
-      return;
-    }
-    if (id === 'book-next') {
-      bookPage = Math.min(BOOK_PAGES.length - 1, bookPage + 1);
-      render();
-      return;
-    }
-    if (id === 'book-prev') {
-      bookPage = Math.max(0, bookPage - 1);
-      render();
-      return;
-    }
+    if (id.startsWith('book-page-')) { bookPage = Number(id.slice(10)); render(); return; }
+    if (id === 'book-next') { bookPage = Math.min(BOOK_PAGES.length - 1, bookPage + 1); render(); return; }
+    if (id === 'book-prev') { bookPage = Math.max(0, bookPage - 1); render(); return; }
     if (id === 'stage-complete' || id.startsWith('stage-')) {
       const p = profile();
       const completed = (p.stages[i] ||= []);
@@ -1050,6 +1024,56 @@ document.addEventListener('click', event => {
         else { notify('حُفظ التقدّم.'); playSfx('correct'); }
       }
       if (id === 'stage-complete') bookPage = Math.min(BOOK_PAGES.length - 1, bookPage + 1);
+      render();
+      return;
+    }
+  }
+
+  // Quiz actions
+  if (route === 'quiz') {
+    const qid = index || '';
+    if (id === 'quiz-show-hint') { quizState.quizShowHint = !quizState.quizShowHint; render(); return; }
+    if (id === 'quiz-toggle-timer') {
+      quizState.quizTimerEnabled = !quizState.quizTimerEnabled;
+      if (quizState.quizTimerEnabled) quizState.quizTimeLeft = 300;
+      render();
+      return;
+    }
+    if (id === 'quiz-check-one') {
+      const cfg = resolveQuizConfig(qid, data);
+      const items = cfg ? resolveBankItems(qid, cfg, data) : [];
+      const activeQ = items[quizState.quizIndex];
+      const val = quizState.quizDrafts[qid]?.[activeQ.id] ?? '';
+      const ok = checkResponse(activeQ, String(val));
+      quizState.trainingChecked[activeQ.id] = { ok };
+      playSfx(ok ? 'correct' : 'wrong');
+      render();
+      return;
+    }
+    if (id === 'quiz-open-review') { quizState.quizReviewScreen = true; render(); return; }
+    if (id === 'quiz-back-edit') { quizState.quizReviewScreen = false; render(); return; }
+    if (id === 'quiz-confirm-submit') {
+      showDialog(
+        'تأكيد تسليم الاختبار',
+        `<p>هل أنت متأكد من تسليم إجاباتك النهائية للتصحيح؟</p>
+         <div class="row">
+           <button type="button" class="btn primary" data-action="quiz-do-submit">نعم، سلّم الاختبار الآن</button>
+           ${action('close', 'مراجعة الإجابات', 'subtle')}
+         </div>`
+      );
+      return;
+    }
+    if (id === 'quiz-do-submit') {
+      if (dialog.open) dialog.close();
+      finalizeQuizSubmit(qid);
+      return;
+    }
+    if (id === 'retake') {
+      quizState.quizResult = null;
+      quizState.quizIndex = 0;
+      quizState.quizReviewScreen = false;
+      quizState.trainingChecked = {};
+      quizStarted = Date.now();
       render();
       return;
     }
@@ -1071,12 +1095,7 @@ document.addEventListener('click', event => {
   if (id === 'close') { dialog.close(); return; }
   if (id === 'theme') { data.theme = data.theme === 'dark' ? 'light' : 'dark'; save(); shell(); $('[data-action=theme]')?.focus(); return; }
 
-  if (id.startsWith('set-avatar-')) {
-    profile().avatar = id.slice(11);
-    save();
-    render();
-    return;
-  }
+  if (id.startsWith('set-avatar-')) { profile().avatar = id.slice(11); save(); render(); return; }
 
   if (id === 'logout') {
     if (serverMode) syncQueue.then(() => request('logout', {})).then(() => { serverRole = null; serverProfile = null; serverId = null; render(); }).catch(e => notify(e.message));
@@ -1113,9 +1132,18 @@ document.addEventListener('click', event => {
     return;
   }
 
-  if (id === 'retake') { quizResult = null; quizStarted = Date.now(); render(); return; }
-  if (id === 'start-game' || id === 'reset-game') { gameSession = { level: 0, errors: 0, timeLeft: 45 }; playSfx('click'); render(); return; }
+  // Games controls
+  if (id === 'start-game' || id === 'reset-game') {
+    const k = `${i}-${j}`;
+    gameSession = { level: 0, errors: 0, timeLeft: 60, timedEnabled: Boolean(gameMeta[k]?.timed), paused: false };
+    playSfx('click');
+    render();
+    return;
+  }
   if (id === 'game-hint' && gameSession) { gameSession.showHint = !gameSession.showHint; render(); return; }
+  if (id === 'game-pause' && gameSession) { gameSession.paused = !gameSession.paused; render(); return; }
+  if (id === 'game-toggle-timer' && gameSession) { gameSession.timedEnabled = !gameSession.timedEnabled; render(); return; }
+  if (id === 'eureka-dip' && gameSession) { gameSession.eurekaDipped = !gameSession.eurekaDipped; playSfx('splash'); render(); return; }
   if (id === 'next-level' && gameSession?.correct) {
     const s = gameSession;
     s.level++;
@@ -1125,10 +1153,13 @@ document.addEventListener('click', event => {
     s.matched = [];
     s.pickLeft = undefined;
     s.value = undefined;
-    s.timeLeft = 45;
+    s.pickedSpot = undefined;
+    s.eurekaDipped = false;
+    s.timeLeft = 60;
     if (s.level === 3) {
       const k = `${i}-${j}`, games = profile().games;
-      const earned = Math.max(5, 30 - s.errors * 3);
+      const earned = Math.max(8, 30 - s.errors * 3 + (s.timedEnabled ? 3 : 0));
+      s.earned = earned;
       games[k] = Math.max(games[k] || 0, earned);
       logActivity(`إتمام لعبة ${gameMeta[k]?.title || gameNames[i][j]} (${earned} نقطة)`);
       save();
@@ -1183,10 +1214,43 @@ document.addEventListener('click', event => {
   if (id === 'csv') { csv([route === 'teacher' && teacherSession ? (serverMode ? serverProfiles : data.profiles)[selectedStudent] : profile()].filter(Boolean)); return; }
   if (id === 'remove-project-image') { delete profile().project.image; save(); render(); return; }
 
+  // Teacher dashboard actions
   if (!teacherSession || route !== 'teacher') return;
   if (id === 'class-csv') csv(Object.values(serverMode ? serverProfiles : data.profiles));
-  if (id.startsWith('show-student-')) { selectedStudent = id.slice(13); render(); }
+  if (id === 'mark-notifs-read') { (data.notifications || []).forEach(n => { n.read = true; }); save(); render(); }
+  if (id === 'export-backup-json') {
+    const payload = JSON.stringify({ profiles: data.profiles, classes: data.classes, assignments: data.assignments, customQuestions: data.customQuestions, customQuizzes: data.customQuizzes, settings: data.settings }, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'نسخة-صف-الموائع.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return;
+  }
+  if (id.startsWith('show-student-')) { selectedStudent = id.slice(13); teacherTab = 'classes'; render(); }
+  if (id.startsWith('remove-class-')) {
+    const cid = id.slice(13);
+    data.classes = (data.classes || []).filter(c => c.id !== cid);
+    save(); render(); notify('تم حذف الشعبة.');
+  }
   if (id.startsWith('remove-assignment-')) { data.assignments.splice(Number(id.slice(18)), 1); pushClass(); save(); render(); }
+  if (id.startsWith('remove-custom-quiz-')) {
+    const cqid = id.slice(19);
+    data.customQuizzes = (data.customQuizzes || []).filter(c => c.id !== cqid);
+    save(); render(); notify('تم حذف الاختبار المخصّص.');
+  }
+  if (id.startsWith('delete-question-')) {
+    const qid = id.slice(16);
+    showDialog('تأكيد حذف السؤال', `<p>هل تريد حذف هذا السؤال نهائيًا من البنك؟</p><div class="row"><button type="button" class="btn primary" data-action="confirm-delete-q-${qid}">نعم، احذف</button>${action('close', 'إلغاء', 'subtle')}</div>`);
+  }
+  if (id.startsWith('confirm-delete-q-')) {
+    const qid = id.slice(17);
+    data.customQuestions = (data.customQuestions || []).filter(q => q.id !== qid);
+    if (dialog.open) dialog.close();
+    save(); render(); notify('تم حذف السؤال.');
+  }
   if (id.startsWith('toggle-question-')) {
     const qid = id.slice(16);
     if (data.settings.hidden.includes(qid)) data.settings.hidden = data.settings.hidden.filter(k => k !== qid);
@@ -1195,14 +1259,14 @@ document.addEventListener('click', event => {
   }
   if (id.startsWith('edit-question-')) {
     const qid = id.slice(14);
-    const question = questions.flat().find(q => q.id === qid);
-    if (!question) return;
-    const original = { ...question, ...data.settings.custom?.[qid] };
-    showDialog('تحرير السؤال', `<form class="stack" data-form="question-edit"><input type="hidden" name="id" value="${qid}"><label class="field">نص السؤال<textarea name="prompt" required maxlength="400">${esc(original.prompt)}</textarea></label><label class="field">تفسير الإجابة<textarea name="explain" required maxlength="400">${esc(original.explain)}</textarea></label><button class="btn primary">حفظ السؤال</button></form>`);
+    const allQ = getAllQuestions(data);
+    const original = allQ.find(q => q.id === qid);
+    if (!original) return;
+    showDialog('تحرير السؤال', `<form class="stack" data-form="question-edit"><input type="hidden" name="id" value="${esc(qid)}"><label class="field">نص السؤال<textarea name="prompt" required maxlength="400">${esc(original.prompt)}</textarea></label><label class="field">المفهوم العلمي<input name="concept" required maxlength="80" value="${esc(original.concept || '')}"></label><label class="field">تفسير الإجابة<textarea name="explain" required maxlength="400">${esc(original.explain)}</textarea></label><button class="btn primary">حفظ السؤال</button></form>`);
   }
 });
 
-document.addEventListener('input', event => {
+document.addEventListener('input', async event => {
   const el = event.target;
   if (el.dataset.note) {
     profile().notes[el.dataset.note] = el.value.slice(0, 1800);
@@ -1222,19 +1286,68 @@ document.addEventListener('input', event => {
     render();
     return;
   }
+  if (el.id === 'teacher-student-search') { teacherSearch = el.value; render(); return; }
+  if (el.id === 'teacher-class-filter') { teacherClassFilter = el.value; render(); return; }
+  if (el.id === 'teacher-tier-filter') { teacherTierFilter = el.value; render(); return; }
+
+  // Quiz auto-save draft inputs
+  const qWrap = el.closest('[data-quiz-input-wrap]');
+  if (qWrap && current() === 'quiz') {
+    const [, qid] = path();
+    const qItemId = qWrap.dataset.quizInputWrap;
+    const draft = (quizState.quizDrafts[qid] ||= {});
+    if (el.name === 'q-active') {
+      draft[qItemId] = el.type === 'radio' ? el.value : el.value.trim();
+    } else if (el.dataset.qSub !== undefined) {
+      const subs = [...qWrap.querySelectorAll('[data-q-sub]')].sort((a, b) => Number(a.dataset.qSub) - Number(b.dataset.qSub));
+      draft[qItemId] = subs.map(s => s.value.trim()).join('|');
+    }
+    saveQuizDrafts();
+    return;
+  }
+
+  // Import CSV / JSON in Teacher Dashboard
+  if (el.hasAttribute('data-import-csv') && el.files?.[0]) {
+    const text = await el.files[0].text();
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    let added = 0;
+    lines.forEach((line, idx) => {
+      if (idx === 0 && line.includes('الطالب')) return;
+      const name = line.split(',')[0].replaceAll('"', '').trim();
+      if (name && !Object.values(data.profiles).some(p => p.name === name)) {
+        data.profiles[crypto.randomUUID()] = newProfile(name);
+        added++;
+      }
+    });
+    save(); render(); notify(`تم استيراد ${added} طالب بنجاح.`);
+    return;
+  }
+  if (el.hasAttribute('data-import-json') && el.files?.[0]) {
+    try {
+      const imported = JSON.parse(await el.files[0].text());
+      if (imported.profiles) Object.assign(data.profiles, imported.profiles);
+      if (Array.isArray(imported.classes)) data.classes = imported.classes;
+      if (Array.isArray(imported.assignments)) data.assignments = imported.assignments;
+      if (Array.isArray(imported.customQuestions)) data.customQuestions = imported.customQuestions;
+      if (Array.isArray(imported.customQuizzes)) data.customQuizzes = imported.customQuizzes;
+      save(); render(); notify('تم استيراد نسخة الصف بنجاح.');
+    } catch { notify('ملف JSON غير صالح.'); }
+    return;
+  }
+
   if (el.id === 'game-value' && gameSession) {
     el.previousElementSibling.value = el.value;
     gameSession.value = Number(el.value);
-    const [, gi, gj] = path();
-    const canvas = $('#game-canvas');
-    if (canvas) import('./games.js').then(m => m.drawGameCanvas(canvas, `${gi}-${gj}`, gameSession));
     const readingEl = $('#game-reading');
     if (readingEl) {
+      const [, gi, gj] = path();
       const id = `${gi}-${gj}`;
-      if (id === '0-0') readingEl.textContent = `الضغط عند العمق ${el.value} m = ${el.value * 10} kPa`;
-      if (id === '1-0') readingEl.textContent = `قوة الخرج الحالية = ${el.value * 10} N`;
-      if (id === '1-2') readingEl.textContent = `قوة الخرج الحالية = ${(50 * Number(el.value)) / 20} N`;
-      if (id === '2-2') readingEl.textContent = `كثافة الغواصة المضبوطة = ${el.value} kg/m³`;
+      if (id === '0-0') readingEl.textContent = `القراءة الحية: ${el.value * 10} kPa`;
+      if (id === '0-3') readingEl.textContent = `القراءة الحية: ${(13.6 * 10 * (Number(el.value) / 100)).toFixed(2)} kPa`;
+      if (id === '1-0') readingEl.textContent = `القراءة الحية: ${el.value * 10} N`;
+      if (id === '1-2') readingEl.textContent = `القراءة الحية: ${(50 * Number(el.value)) / 20} N`;
+      if (id === '1-3') readingEl.textContent = `ارتفاع الخرج: ${(Number(el.value) / 10).toFixed(2)} cm`;
+      if (id === '2-2') readingEl.textContent = `كثافة الغواصة: ${el.value} kg/m³`;
     }
     return;
   }
@@ -1249,9 +1362,9 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   const values = new FormData(form);
   const [, id, j] = path();
-  if (type === 'quiz') { submitQuiz(form, id); return; }
+
   if (type === 'game') {
-    if (evaluateGameSubmit(form, Number(id), Number(j), gameSession, { numeric })) render();
+    if (evaluateGameSubmit(form, Number(id), Number(j), gameSession)) render();
     return;
   }
   if (type === 'student-login' || type === 'teacher-login') {
@@ -1262,9 +1375,18 @@ document.addEventListener('submit', async event => {
     finally { submit.disabled = false; }
     return;
   }
+  if (type === 'join-class') {
+    const code = String(values.get('code') || '').trim().toUpperCase();
+    const cls = (data.classes || []).find(c => c.code.toUpperCase() === code);
+    if (!cls) { notify('رمز الشعبة غير موجود.'); return; }
+    profile().classId = cls.id;
+    logActivity(`الانضمام إلى ${cls.name}`);
+    save(); render(); celebrate(`انضممت بنجاح إلى ${cls.name}!`);
+    return;
+  }
   if (type === 'project') {
     const p = profile(), file = values.get('image');
-    if (file.size) {
+    if (file?.size) {
       if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 512000) { notify('اختر صورة مدعومة ضمن الحد المحدد.'); return; }
       try {
         const bitmap = await createImageBitmap(file);
@@ -1282,15 +1404,106 @@ document.addEventListener('submit', async event => {
     save(); render(); notify('حُفظ دفتر المشروع.');
     return;
   }
+
   if (!teacherSession || current() !== 'teacher') return;
+
+  if (type === 'create-class') {
+    const name = String(values.get('name')).trim();
+    const code = 'PHY-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+    (data.classes ||= []).push({ id: 'cls-' + Date.now(), name, code });
+    save(); render(); notify(`تم إنشاء ${name} (الرمز: ${code})`);
+    return;
+  }
+  if (type === 'add-student') {
+    const name = String(values.get('name')).trim();
+    const classId = String(values.get('classId') || '');
+    const st = newProfile(name);
+    st.classId = classId;
+    data.profiles[crypto.randomUUID()] = st;
+    save(); render(); notify(`تمت إضافة الطالب ${name}.`);
+    return;
+  }
+  if (type === 'edit-student-meta' && data.profiles[selectedStudent]) {
+    data.profiles[selectedStudent].name = String(values.get('name')).trim();
+    data.profiles[selectedStudent].classId = String(values.get('classId') || '');
+    save(); render(); notify('تم تحديث بيانات الطالب.');
+    return;
+  }
+  if (type === 'mastery-thresholds') {
+    data.settings.mastery = {
+      developing: Number(values.get('developing')),
+      proficient: Number(values.get('proficient')),
+      extending: Number(values.get('extending'))
+    };
+    save(); render(); notify('تم تحديث حدود مستويات الإتقان.');
+    return;
+  }
+  if (type === 'assignment-rich') {
+    const scopeRaw = String(values.get('scope') || 'all');
+    const [scopeType, scopeTarget] = scopeRaw.includes(':') ? scopeRaw.split(':') : [scopeRaw, ''];
+    (data.assignments ||= []).push({
+      id: 'asg-' + Date.now(),
+      title: String(values.get('title')).trim(),
+      type: String(values.get('type')),
+      target: String(values.get('target')),
+      scope: scopeType,
+      classId: scopeType === 'class' ? scopeTarget : '',
+      studentId: scopeType === 'student' ? scopeTarget : '',
+      mode: String(values.get('mode') || 'standard'),
+      dueDate: String(values.get('dueDate') || ''),
+      passScore: Number(values.get('passScore') || 70)
+    });
+    pushClass(); save(); render(); notify('تم نشر الواجب.');
+    return;
+  }
+  if (type === 'add-question') {
+    const qType = String(values.get('type'));
+    const optRaw = String(values.get('optionsText') || '').trim();
+    const opts = qType === 'numeric' ? null : qType === 'tf' && !optRaw ? ['صح', 'خطأ'] : optRaw.split('|').map(s => s.trim()).filter(Boolean);
+    const ansRaw = String(values.get('answer')).trim();
+    const file = values.get('image');
+    let customImage = '';
+    if (file?.size && file.size <= 310000) {
+      customImage = await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
+    }
+    const dok = Number(values.get('dok') || 2);
+    const lesson = Number(values.get('lesson') || 0);
+    (data.customQuestions ||= []).push({
+      id: `cq-${lesson}-${Date.now()}`,
+      prompt: String(values.get('prompt')).trim(),
+      options: opts,
+      answer: opts ? Number(ansRaw) : Number(ansRaw),
+      explain: String(values.get('explain')).trim(),
+      lesson,
+      goal: 0,
+      dok,
+      difficulty: ['تمهيدي', 'متوسط', 'متقدم'][dok - 1],
+      type: qType,
+      concept: String(values.get('concept')).trim(),
+      customImage
+    });
+    save(); render(); notify('تمت إضافة السؤال الجديد إلى البنك.');
+    return;
+  }
+  if (type === 'create-custom-quiz') {
+    const title = String(values.get('title')).trim();
+    const count = Number(values.get('randomCount') || 5);
+    const lFilter = String(values.get('lessonFilter') || 'all');
+    const pool = getAllQuestions(data).filter(q => lFilter === 'all' || q.lesson === Number(lFilter));
+    const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, count);
+    (data.customQuizzes ||= []).push({
+      id: 'custom-' + Date.now(),
+      title,
+      official: values.has('official'),
+      questionIds: shuffled.map(q => q.id)
+    });
+    save(); render(); notify(`تم إنشاء الاختبار «${title}».`);
+    return;
+  }
   if (type === 'settings') {
     data.settings.pass = Number(values.get('pass'));
     data.settings.attempts = Number(values.get('attempts'));
     data.settings.open = values.has('open');
-  }
-  if (type === 'assignment') {
-    const title = values.get('title').trim();
-    if (title) data.assignments.push(title);
   }
   if (type === 'teacher-message' && serverMode) {
     try {
@@ -1306,8 +1519,12 @@ document.addEventListener('submit', async event => {
     if (message) (p.messages ||= []).push(message);
   }
   if (type === 'question-edit') {
-    const prompt = values.get('prompt').trim(), explain = values.get('explain').trim(), qid = values.get('id');
-    if (prompt && explain && questions.flat().some(q => q.id === qid)) (data.settings.custom ||= {})[qid] = { prompt, explain };
+    const prompt = values.get('prompt').trim(), explain = values.get('explain').trim(), concept = String(values.get('concept') || '').trim(), qid = values.get('id');
+    const cq = (data.customQuestions || []).find(q => q.id === qid);
+    if (cq) { cq.prompt = prompt; cq.explain = explain; cq.concept = concept; }
+    else if (prompt && explain && questions.flat().some(q => q.id === qid)) {
+      (data.settings.custom ||= {})[qid] = { prompt, explain, concept };
+    }
     dialog.close();
   }
   pushClass(); save(); render(); notify('حُفظت التغييرات.');

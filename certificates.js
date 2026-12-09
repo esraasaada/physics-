@@ -1,5 +1,6 @@
-// Dashboards, Smart Recommendations, Certificates & Genuine Arabic PDF Generator
-import { lessons, teacher, supervisor, questions, finalQuestions, gameNames } from './content.js';
+// Student Dashboard, 3D-Styled Achievement Badges, Certificates & Genuine Arabic PDF Generator
+import { lessons, teacher, supervisor, questions, gameNames } from './content.js';
+import { masteryTier } from './quizzes.js';
 
 export const STUDENT_AVATARS = [
   { id: 'diver', label: 'مستكشف الأعماق', color: '#53e6d4' },
@@ -7,6 +8,39 @@ export const STUDENT_AVATARS = [
   { id: 'sailor', label: 'ربّان أرخميدس', color: '#86b5ff' },
   { id: 'scientist', label: 'باحثة الفيزياء', color: '#b79eff' }
 ];
+
+export const ACHIEVEMENT_BADGES = [
+  { id: 'density', title: 'خبير الكثافة', desc: 'إتقان محطة ضغط السوائل والكثافة', color: '#53e6d4' },
+  { id: 'buoyancy', title: 'بطل الطفو', desc: 'اجتياز أرخميدس أو بناء القارب الآمن', color: '#86b5ff' },
+  { id: 'hydraulic', title: 'مهندس الهيدروليك', desc: 'إتمام محطة مبدأ باسكال وتطبيقاتها', color: '#efbc65' },
+  { id: 'fluids', title: 'عالم الموائع', desc: 'إتمام الدروس الثلاثة والاختبار النهائي', color: '#6ef2b8' },
+  { id: 'explorer', title: 'مستكشف المختبر', desc: 'تسجيل 3 قياسات في كل مختبر افتراضي', color: '#7be3f5' },
+  { id: 'genius', title: 'عبقري الفيزياء', desc: 'تحقيق مستوى «متقدم» أو التفوق في DOK 3', color: '#c49eff' }
+];
+
+export function computeStudentBadges(p, { lessonDone, passed, average, officialAttempts }) {
+  const earned = [];
+  const avg = average(officialAttempts(p));
+  const dok3 = computeDokStats(p).find(d => d.dok === 3);
+  if (lessonDone(p, 0) || (p.games?.['0-2'] || 0) >= 20) earned.push('density');
+  if (lessonDone(p, 2) || (p.games?.['2-1'] || 0) >= 18 || (p.games?.['2-0'] || 0) >= 20) earned.push('buoyancy');
+  if (lessonDone(p, 1) || (p.games?.['1-0'] || 0) >= 20) earned.push('hydraulic');
+  if (lessons.every((_, i) => lessonDone(p, i)) && passed(p, 'final')) earned.push('fluids');
+  if ((p.records || []).every(r => r.length >= 3)) earned.push('explorer');
+  if ((avg !== null && avg >= 90) || (dok3?.pct !== null && dok3.pct >= 80)) earned.push('genius');
+  return earned;
+}
+
+function badge3dSvg(badge, unlocked) {
+  const c = unlocked ? badge.color : '#4d6575';
+  const op = unlocked ? '1' : '0.35';
+  return `<svg width="60" height="60" viewBox="0 0 64 64" aria-hidden="true" style="opacity:${op}">
+    <defs><linearGradient id="bg-${badge.id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c}" stop-opacity="0.32"/><stop offset="100%" stop-color="#071f30"/></linearGradient></defs>
+    <polygon points="32,4 56,18 56,46 32,60 8,46 8,18" fill="url(#bg-${badge.id})" stroke="${c}" stroke-width="2.5"/>
+    <circle cx="32" cy="32" r="14" fill="${c}" fill-opacity="0.22" stroke="${c}" stroke-width="1.6"/>
+    <path d="M24 32 l5 5 l11 -11" fill="none" stroke="${unlocked ? '#ffffff' : '#7b93a3'}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
+}
 
 export function avatarSvg(avatarId = 'diver', size = 56) {
   const av = STUDENT_AVATARS.find(a => a.id === avatarId) || STUDENT_AVATARS[0];
@@ -33,7 +67,7 @@ export function computeDokStats(p) {
   for (const att of all) {
     for (const item of att.items || []) {
       const q = flatQ.find(x => x.id === item.id);
-      const dok = q?.dok || 1;
+      const dok = item.dok || q?.dok || 1;
       byDok[dok].total++;
       if (item.ok) byDok[dok].ok++;
     }
@@ -54,61 +88,91 @@ export function computeLessonAccuracy(p) {
   });
 }
 
+function assignmentTargetRoute(a) {
+  if (typeof a === 'string') return 'journey';
+  if (a.type === 'lesson') return `lesson/${a.target ?? 0}`;
+  if (a.type === 'lab') return `labs/${a.target ?? 0}`;
+  if (a.type === 'game') return `play/${String(a.target || '0-0').replace('-', '/')}`;
+  if (a.type === 'quiz') return `quiz/${a.target || 'final'}`;
+  return 'journey';
+}
+
+function isAssignmentDone(p, a) {
+  if (typeof a === 'string') return false;
+  if (a.type === 'lesson') return (p.stages?.[Number(a.target)]?.length || 0) === 5;
+  if (a.type === 'lab') return (p.records?.[Number(a.target)]?.length || 0) >= 3;
+  if (a.type === 'game') return (p.games?.[a.target] || 0) > 0;
+  if (a.type === 'quiz') {
+    const atts = p.attempts?.[a.target] || [];
+    const reqPass = a.passScore ?? 70;
+    return atts.some(x => x.score >= reqPass);
+  }
+  return false;
+}
+
 export function renderStudentDashboard(p, helpers) {
   const {
     esc, link, action, signedIn, localNotice, completion, lessonDone, points,
-    officialAttempts, average, percent, metrics, reportHtml, data, date
+    officialAttempts, average, percent, metrics, reportHtml, data, date, passed
   } = helpers;
 
   const attempts = officialAttempts(p);
+  const avgScore = average(attempts);
+  const tier = masteryTier(avgScore, data.settings?.mastery);
   const targets = metrics(p);
   const weak = targets.filter(t => t.score !== null && t.score < data.settings.pass).sort((a, b) => a.score - b.score);
   const lessonAcc = computeLessonAccuracy(p);
   const weakLesson = lessonAcc.find(x => x.pct !== null && x.pct < data.settings.pass);
   const recommendedIdx = weakLesson?.i ?? weak[0]?.i ?? lessons.findIndex((_, i) => !lessonDone(p, i));
+  const nextRoute = recommendedIdx >= 0 ? `lesson/${recommendedIdx}` : !passed(p, 'final') ? 'quiz/final' : 'games';
 
-  const badges = lessons.flatMap((_, i) => (lessonDone(p, i) ? [['مستكشف الضغط', 'عبقري باسكال', 'مهندس الطفو'][i]] : []));
-  if (p.records.every(r => r.length >= 3)) badges.push('خبير المختبر');
-  if (Object.keys(p.games || {}).length >= 6) badges.push('بطل التحديات');
-  if (lessons.every((_, i) => lessonDone(p, i)) && (p.attempts.final || []).some(a => a.passed)) {
-    badges.push('عالم الموائع السكونية');
-  }
+  const earnedBadges = computeStudentBadges(p, { lessonDone, passed, average, officialAttempts });
+  const totalStars = Object.values(p.games || {}).reduce((acc, sc) => acc + (sc >= 26 ? 3 : sc >= 18 ? 2 : sc > 0 ? 1 : 0), 0);
+  const studentClass = (data.classes || []).find(c => c.id === p.classId);
 
-  const labRecLink =
-    weakLesson?.i === 0
-      ? link('labs/0', 'توصية: راجع مختبر ضغط السوائل', 'small', 'flask')
-      : weakLesson?.i === 1
-      ? link('labs/1', 'توصية: راجع مختبر المكبس الهيدروليكي', 'small', 'flask')
-      : weakLesson?.i === 2
-      ? link('labs/2', 'توصية: راجع مختبر أرخميدس والطفو', 'small', 'flask')
-      : '';
+  const myAssignments = (data.assignments || []).filter(a => {
+    if (typeof a === 'string') return true;
+    if (a.scope === 'all' || !a.scope) return true;
+    if (a.scope === 'class') return a.classId && a.classId === p.classId;
+    if (a.scope === 'student') return a.studentId === data.active;
+    return true;
+  });
 
-  const lastVisited = p.lastLesson !== undefined && lessons[p.lastLesson] ? lessons[p.lastLesson] : null;
+  const studyMins = Math.round((p.studySeconds || 0) / 60);
   const recentLog = (p.activityLog || []).slice(-6).reverse();
 
   return `
     <section class="page-banner">
       <div class="wrap row between">
         <div class="row">
-          ${avatarSvg(p.avatar || 'diver', 68)}
+          ${avatarSvg(p.avatar || 'diver', 72)}
           <div>
-            <div class="eyebrow">لوحة الطالب الذكية</div>
+            <div class="eyebrow">لوحة الطالب التفاعلية · ${studentClass ? esc(studentClass.name) : 'الصف العاشر الأساسي'}</div>
             <h1>مرحبًا، ${esc(p.name)}</h1>
-            <p>الصف العاشر الأساسي · المنهاج الفلسطيني · جامعة الأقصى</p>
+            <p>مستوى الإتقان الحالي: <b>${tier.label}</b> · النجوم المكتسبة: <b class="gold-text">★ ${totalStars}</b> · مجموع النقاط: <b>${points(p)}</b></p>
           </div>
         </div>
         <div class="row">
-          ${lastVisited ? link(`lesson/${p.lastLesson}`, `استأنف: ${lastVisited.station}`, 'primary', 'arrow') : link(recommendedIdx < 0 ? 'tests' : `lesson/${recommendedIdx}`, 'تابع رحلتك', 'primary', 'arrow')}
-          ${signedIn() ? action('logout', 'تسجيل الخروج', 'small') : action('login', 'احفظ ملفك محليًا', 'small')}
+          ${link(nextRoute, 'أكمل رحلتك التعليمية', 'primary', 'arrow')}
+          ${signedIn() ? action('logout', 'تسجيل الخروج', 'small') : action('login', 'تسجيل / حفظ ملفي', 'small')}
         </div>
       </div>
     </section>
 
-    <section class="wrap section">
+    <section class="wrap section stack">
       <div class="panel stack">
-        ${localNotice()}
         <div class="row between">
-          <h3>الصورة الرمزية</h3>
+          <div>
+            ${localNotice()}
+          </div>
+          <form class="row" data-form="join-class" style="gap:8px">
+            <input name="code" required maxlength="16" placeholder="رمز الشعبة للانضمام" style="width:170px">
+            <button class="btn small primary">انضم للصف</button>
+          </form>
+        </div>
+
+        <div class="row between">
+          <h3>اختر شخصيتك الكرتونية</h3>
           <div class="row">
             ${STUDENT_AVATARS.map(
               a =>
@@ -118,46 +182,112 @@ export function renderStudentDashboard(p, helpers) {
             ).join('')}
           </div>
         </div>
+
         <div class="stats">
           <div class="stat"><small>إنجاز الوحدة</small><b>${completion(p)}%</b></div>
           <div class="stat"><small>الدروس المكتملة</small><b>${lessons.filter((_, i) => lessonDone(p, i)).length} / 3</b></div>
-          <div class="stat"><small>متوسط الاختبارات</small><b>${percent(average(attempts))}</b></div>
+          <div class="stat"><small>متوسط الاختبارات</small><b>${percent(avgScore)}</b></div>
           <div class="stat"><small>الألعاب المنجزة</small><b>${Object.keys(p.games || {}).length} / 12</b></div>
-          <div class="stat"><small>التجارب والقياسات</small><b>${p.records.flat().length}</b></div>
-          <div class="stat"><small>مجموع النقاط</small><b>${points(p)}</b></div>
+          <div class="stat"><small>التجارب والقياسات</small><b>${(p.records || []).flat().length}</b></div>
+          <div class="stat"><small>الزمن المسجّل</small><b>${studyMins} دقيقة</b></div>
         </div>
         <div class="progress"><span style="width:${completion(p)}%"></span></div>
-        <div class="row between">
-          <p>${
-            weak.length
-              ? `توصية ذكية بناءً على إجاباتك: راجع «${weak[0].goal}» في محطة ${weak[0].station}.`
-              : attempts.length
-              ? 'أداؤك متوازن وممتاز! واصل إكمال المحطات والتحديات.'
-              : 'ابدأ باختبار التعلم القبلي أو المختبر الافتراضي لتتبع تقدمك تلقائيًا.'
-          }</p>
-          ${labRecLink}
-        </div>
       </div>
 
-      <div class="grid two" style="margin-top:18px">
-        <article class="panel stack">
-          <h3>الشارات والشهادات</h3>
-          <div class="row">
-            ${badges.map(b => `<span class="pill gold-text">${b}</span>`).join('') || '<p class="muted">أكمل الدروس والتجارب لفتح شارات الإنجاز.</p>'}
-          </div>
+      <!-- Interactive Learning Journey Map -->
+      <article class="panel stack">
+        <div class="row between">
+          <h3>خريطة الرحلة التعليمية</h3>
+          ${link(nextRoute, 'انتقل للمحطة الموصى بها', 'small', 'compass')}
+        </div>
+        <div class="journey-map-track">
+          ${lessons
+            .map((l, i) => {
+              const pct = Math.round((((p.stages?.[i]?.length || 0) + Number(Boolean(passed(p, `lesson-${i}`)))) / 6) * 100);
+              const done = lessonDone(p, i);
+              return `
+              <a class="journey-node ${done ? 'is-done' : pct > 0 ? 'is-active' : ''}" href="#/lesson/${i}">
+                <span class="journey-step">${done ? '✓' : i + 1}</span>
+                <b>${l.station}</b>
+                <small class="muted">${pct}% مكتمل</small>
+              </a>`;
+            })
+            .join('')}
+          <a class="journey-node ${passed(p, 'final') ? 'is-done' : ''}" href="#/quiz/final">
+            <span class="journey-step">${passed(p, 'final') ? '★' : '4'}</span>
+            <b>الاختبار النهائي</b>
+            <small class="muted">${passed(p, 'final') ? 'تم الاجتياز' : 'الختام والشهادة'}</small>
+          </a>
+        </div>
+        <div class="feedback">
+          ${
+            weak.length
+              ? `توصية ذكية بناءً على نتائجك: راجع مفهوم «${esc(weak[0].goal)}» في محطة ${weak[0].station} وجرّب مختبرها والألعاب المرتبطة بها.`
+              : attempts.length
+              ? 'أداؤك متوازن ومتقدم! يمكنك تحدي نفسك في أسئلة DOK 3 أو تحسين رقمك في بناء القارب.'
+              : 'ابدأ رحلتك بدخول المحطة الأولى «أعماق الضغط» أو المختبر الافتراضي.'
+          }
+        </div>
+      </article>
+
+      <!-- 3D Achievement Badges & Certificates -->
+      <article class="panel stack">
+        <div class="row between">
+          <h3>شارات الإنجاز ثلاثية الأبعاد والشهادات (${earnedBadges.length} / ${ACHIEVEMENT_BADGES.length})</h3>
           <div class="row">
             ${lessons.map((l, i) => (lessonDone(p, i) ? link(`certificate/${i}`, `شهادة ${l.station}`, 'small', 'medal') : '')).join('')}
-            ${badges.includes('عالم الموائع السكونية') ? link('certificate/final', 'الشهادة النهائية للوحدة', 'primary', 'medal') : ''}
+            ${earnedBadges.includes('fluids') ? link('certificate/final', 'الشهادة النهائية للوحدة', 'primary', 'medal') : ''}
           </div>
-        </article>
+        </div>
+        <div class="badges-3d-grid">
+          ${ACHIEVEMENT_BADGES.map(b => {
+            const unlocked = earnedBadges.includes(b.id);
+            return `
+            <div class="badge-3d-card ${unlocked ? 'is-unlocked' : 'is-locked'}">
+              ${badge3dSvg(b, unlocked)}
+              <div>
+                <strong>${b.title}</strong>
+                <small class="muted" style="display:block">${b.desc}</small>
+                <small class="${unlocked ? 'accent' : 'muted'}">${unlocked ? '✓ تم الفتح' : 'قيد التقدم'}</small>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </article>
+
+      <div class="grid two">
+        <!-- Assignments & Tasks -->
         <article class="panel stack">
-          <h3>رسائل المعلمة والواجبات</h3>
-          ${(p.messages || []).map(m => `<p class="feedback">${esc(m)}</p>`).join('') || '<p class="muted">لا توجد رسائل خاصة حتى الآن.</p>'}
-          ${data.assignments.map(a => `<p>• واجب: ${esc(a)}</p>`).join('') || '<p class="muted">لا توجد واجبات إضافية حاليًا.</p>'}
+          <h3>الواجبات والمهام المطلوبة (${myAssignments.length})</h3>
+          ${
+            myAssignments.length
+              ? myAssignments
+                  .map(a => {
+                    const obj = typeof a === 'string' ? { title: a, type: 'lesson', target: 0 } : a;
+                    const done = isAssignmentDone(p, obj);
+                    return `
+                    <div class="row between" style="padding:8px 0;border-bottom:1px solid var(--line)">
+                      <div>
+                        <b>${esc(obj.title)}</b>
+                        <small class="muted" style="display:block">${obj.dueDate ? `الموعد: ${esc(obj.dueDate)} · ` : ''}${obj.mode === 'remedial' ? 'نشاط علاجي' : obj.mode === 'enrichment' ? 'نشاط إثرائي' : 'مهمة صفية'} · ${done ? '✓ مكتمل' : 'مطلوب التنفيذ'}</small>
+                      </div>
+                      ${link(assignmentTargetRoute(obj), done ? 'مراجعة' : 'ابدأ الآن', done ? 'small' : 'primary')}
+                    </div>`;
+                  })
+                  .join('')
+              : '<p class="muted">لا توجد واجبات مخصصة لك حاليًا.</p>'
+          }
+        </article>
+
+        <!-- Teacher Feedback & Messages -->
+        <article class="panel stack">
+          <h3>توجيهات المعلمة والتنبيهات</h3>
+          ${p.teacherNote ? `<div class="feedback">ملاحظة المعلمة: ${esc(p.teacherNote)}</div>` : ''}
+          ${(p.messages || []).slice(-5).reverse().map(m => `<p class="feedback">${esc(m)}</p>`).join('') || '<p class="muted">لا توجد رسائل خاصة جديدة من المعلمة.</p>'}
         </article>
       </div>
 
-      <div class="grid two" style="margin-top:18px">
+      <div class="grid two">
         <article class="panel stack">
           <h3>سجل النشاط الأخير</h3>
           ${recentLog.length ? `<ul class="activity-list">${recentLog.map(item => `<li><span>${esc(item.label)}</span><small class="muted">${date(item.at)}</small></li>`).join('')}</ul>` : '<p class="muted">سيُعرض سجل أنشطتك أثناء الدراسة والتجريب.</p>'}
@@ -177,158 +307,6 @@ export function renderStudentDashboard(p, helpers) {
       </div>
 
       ${reportHtml}
-    </section>`;
-}
-
-export function renderTeacherDashboard({
-  teacherSession, selectedStudent, serverMode, serverProfiles, data,
-  esc, action, completion, officialAttempts, average, percent, metrics, reportHtml, passed
-}) {
-  const storageBanner = serverMode
-    ? `<div class="feedback">متصل بخادم المنصة: البيانات محفوظة على الخادم ويمكن متابعة ملفات الطلاب المسجّلة.</div>`
-    : `<div class="feedback">وضع العرض المحلي (Local Browser Storage): تحفظ بيانات الحسابات والدرجات في متصفح هذا الجهاز فقط، وليست قاعدة بيانات سحابية مشتركة عبر الإنترنت. يمكن ربط قاعدة بيانات سحابية أو خادم API لجمع بيانات الصف مركزيًا.</div>`;
-
-  if (!teacherSession) {
-    return `
-      <section class="page-banner">
-        <div class="wrap">
-          <div class="eyebrow">الإدارة الأكاديمية · جامعة الأقصى</div>
-          <h1>لوحة تحكم المعلمة علا مجدي أبو سعادة</h1>
-          <p>${supervisor}</p>
-        </div>
-      </section>
-      <section class="wrap section">
-        <div class="panel stack">
-          ${storageBanner}
-          <p>تتطلب لوحة المعلمة رمز دخول لحماية بيانات الطلاب وإعدادات الاختبارات.</p>
-          ${action('teacher-login', serverMode || data.teacherPin ? 'تسجيل دخول المعلمة' : 'إنشاء رمز حماية للوحة المعلمة', 'primary', 'user')}
-        </div>
-      </section>`;
-  }
-
-  const group = serverMode ? serverProfiles : data.profiles;
-  const profiles = Object.entries(group);
-  const p = group[selectedStudent];
-  const aggregate = profiles.flatMap(([, st]) => officialAttempts(st));
-  const dokStats = p ? computeDokStats(p) : [];
-  const pMetrics = p ? metrics(p) : [];
-  const strengths = pMetrics.filter(m => m.score !== null && m.score >= data.settings.pass);
-  const weaknesses = pMetrics.filter(m => m.score !== null && m.score < data.settings.pass);
-
-  return `
-    <section class="page-banner">
-      <div class="wrap row between">
-        <div>
-          <div class="eyebrow">الإدارة التعليمية</div>
-          <h1>لوحة تحكم المعلمة علا مجدي أبو سعادة</h1>
-          <p>متابعة تقدم الطلاب، تقارير DOK، إدارة الواجبات، وبنك الأسئلة.</p>
-        </div>
-        <div class="row">
-          ${action('class-csv', 'تصدير نتائج الصف CSV', 'small')}
-          ${action('print', 'طباعة التقرير', 'small')}
-          ${action('teacher-logout', 'قفل اللوحة', 'small')}
-        </div>
-      </div>
-    </section>
-
-    <section class="wrap section">
-      <div class="panel stack">
-        ${storageBanner}
-        <div class="stats">
-          <div class="stat"><small>عدد الطلاب</small><b>${profiles.length}</b></div>
-          <div class="stat"><small>متوسط الاختبارات</small><b>${percent(average(aggregate))}</b></div>
-          <div class="stat"><small>إجمالي القياسات</small><b>${profiles.reduce((n, [, s]) => n + s.records.flat().length, 0)}</b></div>
-          <div class="stat"><small>الألعاب المنجزة</small><b>${profiles.reduce((n, [, s]) => n + Object.keys(s.games || {}).length, 0)}</b></div>
-        </div>
-        ${
-          profiles.length
-            ? `<div class="scroller"><table><thead><tr><th>اسم الطالب</th><th>الدروس المكتملة</th><th>إكمال الوحدة</th><th>متوسط العلامات</th><th>الألعاب</th><th>عرض التقرير</th></tr></thead><tbody>${profiles
-                .map(
-                  ([id, st]) => `
-                <tr>
-                  <td>${esc(st.name)}</td>
-                  <td>${lessons.filter((_, idx) => (st.stages?.[idx]?.length || 0) === 5 && passed(st, `lesson-${idx}`)).length} / 3</td>
-                  <td>${completion(st)}%</td>
-                  <td>${percent(average(officialAttempts(st)))}</td>
-                  <td>${Object.keys(st.games || {}).length} / 12</td>
-                  <td>${action('show-student-' + id, 'التقرير التفصيلي', 'small')}</td>
-                </tr>`
-                )
-                .join('')}</tbody></table></div>`
-            : '<p class="muted">لا توجد ملفات طلاب مسجلة بعد على هذا الجهاز.</p>'
-        }
-      </div>
-
-      ${
-        p
-          ? `<div class="panel stack" style="margin-top:18px">
-              <div class="row between">
-                <h2>تقرير الطالب: ${esc(p.name)}</h2>
-                <span class="pill">إكمال الوحدة: ${completion(p)}%</span>
-              </div>
-              <div class="stats">
-                ${lessons.map((l, idx) => `<div class="stat"><small>${l.station}</small><b>${Math.round((((p.stages?.[idx]?.length || 0) + Number(Boolean(passed(p, `lesson-${idx}`)))) / 6) * 100)}%</b></div>`).join('')}
-                ${dokStats.map(d => `<div class="stat"><small>مستوى DOK ${d.dok}</small><b>${d.pct === null ? '—' : d.pct + '%'}</b></div>`).join('')}
-              </div>
-              <div class="grid two">
-                <div class="panel inner-detail stack">
-                  <b>نقاط القوة</b>
-                  ${strengths.length ? strengths.map(s => `<p class="accent">✓ ${s.station}: ${s.goal} (${s.score}%)</p>`).join('') : '<p class="muted">تظهر بعد اجتياز الأهداف.</p>'}
-                </div>
-                <div class="panel inner-detail stack">
-                  <b>جوانب تحتاج دعمًا وتوصيات</b>
-                  ${weaknesses.length ? weaknesses.map(w => `<p class="gold-text">• ${w.station}: ${w.goal} (${w.score}%)</p>`).join('') : '<p class="muted">لا توجد نقاط ضعف مسجّلة حاليًا.</p>'}
-                </div>
-              </div>
-              <form data-form="teacher-message" class="stack">
-                <label class="field">توصيات المعلمة (خاصة بالملف)<textarea name="note" maxlength="800">${esc(p.teacherNote)}</textarea></label>
-                <label class="field">رسالة تشجيع تظهر للطالب<input name="message" maxlength="250" placeholder="أحسنت! واصل التقدم في مختبر أرخميدس..."></label>
-                <button class="btn primary">حفظ الملاحظة وإرسال التشجيع</button>
-              </form>
-              <details>
-                <summary>تفاصيل الألعاب والمختبرات</summary>
-                ${p.records.map((r, i) => `<p>${lessons[i].station}: ${r.length} قياسًا مخبريًا</p>`).join('')}
-                ${Object.entries(p.games || {}).map(([gid, score]) => {
-                  const [gi, gj] = gid.split('-');
-                  return `<p>${gameNames[gi]?.[gj] || gid}: ${score} نقطة</p>`;
-                }).join('') || '<p class="muted">لم يكمل ألعابًا بعد.</p>'}
-              </details>
-            </div>${reportHtml}`
-          : ''
-      }
-
-      <div class="grid two" style="margin-top:18px">
-        <form class="panel stack" data-form="settings">
-          <h3>إعدادات الاختبارات والنجاح</h3>
-          <label><input type="checkbox" name="open" ${data.settings.open ? 'checked' : ''}> الاختبارات الرسمية مفتوحة</label>
-          <label class="field">عدد المحاولات المسموحة<input type="number" name="attempts" required min="1" max="20" value="${data.settings.attempts}"></label>
-          <label class="field">درجة النجاح (%)<input type="number" name="pass" required min="1" max="100" value="${data.settings.pass}"></label>
-          <button class="btn primary">حفظ الإعدادات</button>
-        </form>
-        <form class="panel stack" data-form="assignment">
-          <h3>إدارة الواجبات</h3>
-          ${data.assignments.map((a, i) => `<div class="row between"><span>${esc(a)}</span>${action('remove-assignment-' + i, 'حذف', 'small')}</div>`).join('')}
-          <label class="field">أضف واجبًا جديدًا<input required name="title" maxlength="150" placeholder="حل ورقة عمل مبدأ باسكال..."></label>
-          <button class="btn primary">أضف الواجب</button>
-        </form>
-      </div>
-
-      <details class="panel" style="margin-top:18px">
-        <summary>إدارة بنك الأسئلة (${questions.flat().length} سؤالًا)</summary>
-        ${questions
-          .flat()
-          .map(
-            q => `
-          <div class="row between" style="padding-block:7px;border-bottom:1px solid var(--line)">
-            <span>${esc(data.settings.custom?.[q.id]?.prompt || q.prompt)}</span>
-            <div class="row">
-              ${action('edit-question-' + q.id, 'تحرير', 'small')}
-              ${finalQuestions.includes(q) ? '<small class="muted">ضمن النهائي</small>' : action('toggle-question-' + q.id, data.settings.hidden.includes(q.id) ? 'تفعيل' : 'تعطيل', 'small')}
-            </div>
-          </div>`
-          )
-          .join('')}
-      </details>
     </section>`;
 }
 
@@ -384,7 +362,6 @@ export function renderCertificatePage(id, { profile, lessons, lessonDone, passed
     </section>`;
 }
 
-// Genuine high-DPI Arabic PDF generator (renders shaped RTL Arabic on Canvas -> valid PDF 1.4 binary)
 export function downloadCertificatePdf({ studentName, certTitle, score, dateStr }) {
   const W = 1600, H = 1130;
   const canvas = document.createElement('canvas');
@@ -392,14 +369,11 @@ export function downloadCertificatePdf({ studentName, certTitle, score, dateStr 
   canvas.height = H;
   const ctx = canvas.getContext('2d');
 
-  // Royal Navy & White & Gold certificate background
   ctx.fillStyle = '#071b2d';
   ctx.fillRect(0, 0, W, H);
-
   ctx.fillStyle = '#fbfaf5';
   ctx.fillRect(54, 54, W - 108, H - 108);
 
-  // Double gold & navy borders
   ctx.strokeStyle = '#c8963e';
   ctx.lineWidth = 8;
   ctx.strokeRect(72, 72, W - 144, H - 144);
@@ -407,7 +381,6 @@ export function downloadCertificatePdf({ studentName, certTitle, score, dateStr 
   ctx.lineWidth = 2.5;
   ctx.strokeRect(92, 92, W - 184, H - 184);
 
-  // Header band
   ctx.fillStyle = '#09273f';
   ctx.fillRect(94, 94, W - 188, 130);
 
@@ -421,7 +394,6 @@ export function downloadCertificatePdf({ studentName, certTitle, score, dateStr 
   ctx.font = '24px Cairo, Arial, sans-serif';
   ctx.fillText('عالم الموائع السكونية – الفيزياء للصف العاشر الأساسي', W / 2, 198);
 
-  // Certificate Title
   ctx.fillStyle = '#0b3554';
   ctx.font = 'bold 54px Cairo, Arial, sans-serif';
   ctx.fillText('شهادة تقدير وإتمام', W / 2, 325);
@@ -437,7 +409,6 @@ export function downloadCertificatePdf({ studentName, certTitle, score, dateStr 
   ctx.font = '30px Cairo, Arial, sans-serif';
   ctx.fillText('تشهد منصة عالم الموائع السكونية بأن الطالب / الطالبة:', W / 2, 435);
 
-  // Student Name
   ctx.fillStyle = '#006e67';
   ctx.font = 'bold 64px Cairo, Arial, sans-serif';
   ctx.fillText(studentName, W / 2, 535);
@@ -450,7 +421,6 @@ export function downloadCertificatePdf({ studentName, certTitle, score, dateStr 
   ctx.font = 'bold 36px Cairo, Arial, sans-serif';
   ctx.fillText(`النتيجة المحققة: ${score}%   ·   التاريخ: ${dateStr}`, W / 2, 715);
 
-  // Gold Emblem Seal
   ctx.beginPath();
   ctx.arc(W / 2, 825, 52, 0, Math.PI * 2);
   ctx.fillStyle = '#09273f';
@@ -462,20 +432,18 @@ export function downloadCertificatePdf({ studentName, certTitle, score, dateStr 
   ctx.font = 'bold 24px Cairo, Arial, sans-serif';
   ctx.fillText('ممتاز', W / 2, 834);
 
-  // Signatures at bottom
   ctx.fillStyle = '#0b3554';
   ctx.font = 'bold 28px Cairo, Arial, sans-serif';
   ctx.fillText(teacher, W * 0.72, 955);
   ctx.fillText(supervisor, W * 0.28, 955);
 
-  // Encode JPEG into minimal valid PDF 1.4
   const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
   const b64 = dataUrl.split(',')[1];
   const bin = atob(b64);
   const imgBytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) imgBytes[i] = bin.charCodeAt(i);
 
-  const pageW = 841.89; // A4 landscape points
+  const pageW = 841.89;
   const pageH = 595.28;
   const contentStream = `q\n${pageW} 0 0 ${pageH} 0 0 cm\n/Im0 Do\nQ\n`;
 
@@ -483,43 +451,21 @@ export function downloadCertificatePdf({ studentName, certTitle, score, dateStr 
   const chunks = [];
   const offsets = [];
   let len = 0;
-  const pushStr = s => {
-    const u = enc.encode(s);
-    chunks.push(u);
-    len += u.length;
-  };
-  const pushBytes = u => {
-    chunks.push(u);
-    len += u.length;
-  };
-  const startObj = n => {
-    offsets[n] = len;
-    pushStr(`${n} 0 obj\n`);
-  };
+  const pushStr = s => { const u = enc.encode(s); chunks.push(u); len += u.length; };
+  const pushBytes = u => { chunks.push(u); len += u.length; };
+  const startObj = n => { offsets[n] = len; pushStr(`${n} 0 obj\n`); };
 
   pushStr('%PDF-1.4\n');
-  startObj(1);
-  pushStr('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-
-  startObj(2);
-  pushStr('<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
-
-  startObj(3);
-  pushStr(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`);
-
-  startObj(4);
-  pushStr(`<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${imgBytes.length} >>\nstream\n`);
-  pushBytes(imgBytes);
-  pushStr('\nendstream\nendobj\n');
-
-  startObj(5);
-  pushStr(`<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+  startObj(1); pushStr('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  startObj(2); pushStr('<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+  startObj(3); pushStr(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`);
+  startObj(4); pushStr(`<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${imgBytes.length} >>\nstream\n`);
+  pushBytes(imgBytes); pushStr('\nendstream\nendobj\n');
+  startObj(5); pushStr(`<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
 
   const xrefPos = len;
   pushStr('xref\n0 6\n0000000000 65535 f \n');
-  for (let n = 1; n <= 5; n++) {
-    pushStr(String(offsets[n]).padStart(10, '0') + ' 00000 n \n');
-  }
+  for (let n = 1; n <= 5; n++) pushStr(String(offsets[n]).padStart(10, '0') + ' 00000 n \n');
   pushStr(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
 
   const blob = new Blob(chunks, { type: 'application/pdf' });

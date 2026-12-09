@@ -1,4 +1,4 @@
-const version = 'physics-pages-2';
+const version = 'physics-pages-3';
 const core = [
   './',
   './index.html',
@@ -11,6 +11,9 @@ const core = [
   './lessons-book.js',
   './labs.js',
   './games.js',
+  './visuals3d.js',
+  './quizzes.js',
+  './teacher-dashboard.js',
   './certificates.js',
   './style.css',
   './manifest.webmanifest',

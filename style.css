@@ -213,14 +213,43 @@ textarea{width:100%;min-height:84px;resize:vertical}
 label.field{display:grid;gap:5px;font-weight:650}
 .inline-check{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:650}
 
-/* Games Hub */
-.game-hub-item{display:flex;gap:12px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
-.game-cover-art{width:92px;height:auto;flex-shrink:0;border-radius:8px}
-.game-hub-info{flex:1;display:grid;gap:4px}
+/* Games Park & 3D Visual Frames */
+.games-park-grid{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.game-park-card{display:flex;flex-direction:column;transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease;border-top:4px solid var(--card-accent,var(--accent))}
+.game-park-card:hover{transform:translateY(-5px);border-color:var(--card-accent,var(--accent));box-shadow:0 14px 32px rgba(0,0,0,0.28)}
+.game-theme-teal{--card-accent:#53e6d4}.game-theme-cyan{--card-accent:#38d0f2}.game-theme-indigo{--card-accent:#8ea4ff}
+.game-theme-amber{--card-accent:#ffbd59}.game-theme-gold{--card-accent:#efbc65}.game-theme-coral{--card-accent:#ff8a75}
+.game-theme-blue{--card-accent:#63a8ff}.game-theme-emerald{--card-accent:#54e0a0}.game-theme-aqua{--card-accent:#6cf0e3}
+.game-theme-sky{--card-accent:#7bd4ff}.game-theme-lavender{--card-accent:#b99eff}
+.game-park-media{position:relative;overflow:hidden;background:#072235}
+.game-park-num{position:absolute;top:10px;left:10px;z-index:2;background:rgba(6,24,38,0.85);color:#eff9fb;padding:3px 9px;border-radius:8px;font-weight:800;font-size:.78rem;border:1px solid rgba(255,255,255,0.16)}
+.game-park-body{padding:16px 18px 18px;display:flex;flex-direction:column;gap:9px;flex:1}
+.game-objective-box{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:.82rem;line-height:1.5}
+.game-adventure-btn{width:100%;margin-top:4px}
+.game-start-grid{display:grid;grid-template-columns:minmax(260px,.95fr) 1.25fr;gap:22px;align-items:center}
 .game-stars{font-size:2.4rem;color:var(--gold);letter-spacing:4px}
 .game-finish-card{text-align:center;align-items:center;padding:34px}
 
-/* Questions & Feedback */
+.vis3d-box{margin:0;position:relative;border-radius:12px;overflow:hidden;background:#082235;border:1px solid var(--line)}
+.vis3d-stage{position:relative;width:100%}
+.vis3d-svg,.vis3d-img{width:100%;height:auto;display:block;aspect-ratio:16/9.5;object-fit:cover}
+.vis3d-zoom-btn{position:absolute;bottom:10px;left:10px;z-index:3;border:1px solid rgba(83,230,212,0.5);background:rgba(6,24,38,0.86);color:#eff9fb;border-radius:8px;padding:5px 10px;font-size:.78rem;font-weight:750}
+.vis3d-zoom-btn:hover{background:var(--accent);color:var(--deep)}
+
+/* Hotspot Pins on Diagrams & Games */
+.diag-board{position:relative}
+.hotspot-targets,.diag-pins{position:absolute;inset:0;pointer-events:none}
+.hotspot-pin,.diag-pin{
+  position:absolute;transform:translate(-50%,-50%);pointer-events:auto;
+  border:2px solid #fff;background:rgba(8,36,56,0.9);color:#eff9fb;
+  border-radius:99px;padding:5px 11px;font-size:.78rem;font-weight:800;
+  box-shadow:0 4px 14px rgba(0,0,0,0.45);transition:transform .16s,background .16s;
+}
+.hotspot-pin{width:26px;height:26px;padding:0;background:rgba(239,188,101,0.92)}
+.hotspot-pin:hover,.diag-pin:hover{transform:translate(-50%,-50%) scale(1.12)}
+.diag-pin.selected{background:var(--accent);color:var(--deep);border-color:var(--deep)}
+
+/* Questions, Interactive Quiz Stage & Mastery Tiers */
 .question{border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0;min-width:0}
 .question legend{font-weight:800;padding-inline:4px}
 .options{display:grid;gap:8px}
@@ -229,6 +258,28 @@ label.field{display:grid;gap:5px;font-weight:650}
 input[type=radio],input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px}
 .feedback{padding:11px 14px;background:var(--surface);border:1px solid var(--accent);border-radius:10px;margin-top:8px}
 .incorrect{border-color:var(--danger)}
+.quiz-nav-pills{display:flex;flex-wrap:wrap;gap:6px}
+.quiz-stage-grid{display:grid;grid-template-columns:minmax(260px,.95fr) 1.15fr;gap:22px;align-items:start}
+.quiz-review-grid{display:grid;grid-template-columns:minmax(180px,.65fr) 1.35fr;gap:16px;align-items:center}
+
+.tier-extending{color:#54e0a0;font-weight:800}.tier-proficient{color:var(--accent);font-weight:800}
+.tier-developing{color:var(--gold);font-weight:800}.tier-emerging{color:var(--danger);font-weight:800}
+.heat-high{background:rgba(84,224,160,0.16);color:#54e0a0;font-weight:800}
+.heat-mid{background:rgba(239,188,101,0.16);color:var(--gold);font-weight:800}
+.heat-low{background:rgba(255,138,117,0.18);color:var(--danger);font-weight:800}
+
+/* Teacher Tabs, Student Journey Map & 3D Badges */
+.teacher-tabs{display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line);padding-bottom:12px}
+.journey-map-track{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
+.journey-node{display:flex;flex-direction:column;gap:5px;padding:14px;border-radius:14px;background:var(--surface);border:1px solid var(--line);transition:transform .18s,border-color .18s}
+.journey-node:hover{transform:translateY(-3px);border-color:var(--accent)}
+.journey-node.is-done{border-color:#54e0a0}
+.journey-step{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--panel);border:1px solid var(--accent);color:var(--accent);font-weight:900}
+.journey-node.is-done .journey-step{background:#54e0a0;color:#05281c;border-color:#54e0a0}
+
+.badges-3d-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.badge-3d-card{display:flex;align-items:center;gap:12px;padding:12px;border-radius:14px;background:var(--surface);border:1px solid var(--line)}
+.badge-3d-card.is-unlocked{border-color:var(--gold);box-shadow:0 6px 18px rgba(0,0,0,0.16)}
 
 /* Certificates & Charts */
 .certificate.royal-cert{
@@ -295,7 +346,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--accent);width:17px;hei
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* Dialog & Live Toast */
-dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:16px;width:min(560px,calc(100% - 28px));padding:22px}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:16px;width:min(680px,calc(100% - 28px));padding:22px}
 dialog::backdrop{background:rgba(0,14,22,0.75)}
 #live{position:fixed;z-index:25;bottom:20px;right:20px;color:var(--text);pointer-events:none}
 #live:not(:empty){padding:10px 15px;background:var(--panel);border:1px solid var(--accent);border-radius:10px}
@@ -318,7 +369,7 @@ footer a:hover{color:var(--accent)}
   .head{flex-wrap:wrap;min-height:60px;padding-block:8px}
   .nav{order:3;width:100%;overflow-x:auto;gap:16px}
   .nav a{padding:8px 0}
-  .lesson-layout,.lab-layout,.book-cover{grid-template-columns:1fr}
+  .lesson-layout,.lab-layout,.book-cover,.game-start-grid,.quiz-stage-grid,.quiz-review-grid{grid-template-columns:1fr}
   .grid,.two{grid-template-columns:1fr}
   .facts .wrap{grid-template-columns:repeat(2,1fr);gap:12px}
   .fact:nth-child(2){border:0}
