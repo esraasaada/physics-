@@ -1,5 +1,5 @@
-// Professional Arabic Audio & Web Audio SFX Engine
-// Supports recorded MP3 files mapped in ./assets/audio/clips.json with Arabic SpeechSynthesis fallback
+// Bilingual Audio (AR/EN) & Web Audio SFX Engine
+// Supports recorded MP3 files mapped in ./assets/audio/clips.json with Bilingual SpeechSynthesis fallback
 
 let clipMapPromise = null;
 let activeAudio = null;
@@ -9,26 +9,32 @@ let isPlaying = false;
 let isPaused = false;
 let audioCtx = null;
 let volumeGetter = () => 0.8;
+let langGetter = () => 'ar';
 let notifyFn = () => {};
 const listeners = new Set();
 
 export const audioCategories = [
-  { id: 'welcome', label: 'ترحيب المعلمة' },
-  { id: 'intro-0', label: 'مقدمة الدرس الأول' },
-  { id: 'intro-1', label: 'مقدمة الدرس الثاني' },
-  { id: 'intro-2', label: 'مقدمة الدرس الثالث' },
-  { id: 'concept', label: 'شرح المفاهيم العلمية' },
-  { id: 'lab', label: 'تعليمات التجارب المختبرية' },
-  { id: 'game', label: 'تعليمات الألعاب التعليمية' },
-  { id: 'correct', label: 'تشجيع الإجابة الصحيحة' },
-  { id: 'hint', label: 'التلميحات الإرشادية' },
-  { id: 'wrong', label: 'تصحيح الأخطاء برفق' },
-  { id: 'lesson-done', label: 'التهنئة بإنجاز الدرس' },
-  { id: 'unit-done', label: 'رسالة ختامية للوحدة' }
+  { id: 'welcome', label: 'ترحيب المعلمة', labelEn: 'Teacher Welcome' },
+  { id: 'intro-0', label: 'مقدمة الدرس الأول', labelEn: 'Lesson 1 Introduction' },
+  { id: 'intro-1', label: 'مقدمة الدرس الثاني', labelEn: 'Lesson 2 Introduction' },
+  { id: 'intro-2', label: 'مقدمة الدرس الثالث', labelEn: 'Lesson 3 Introduction' },
+  { id: 'concept', label: 'شرح المفاهيم العلمية', labelEn: 'Concept Explanations' },
+  { id: 'lab', label: 'تعليمات التجارب المختبرية', labelEn: 'Virtual Lab Instructions' },
+  { id: 'game', label: 'تعليمات الألعاب التعليمية', labelEn: 'Educational Game Instructions' },
+  { id: 'correct', label: 'تشجيع الإجابة الصحيحة', labelEn: 'Correct Answer Praise' },
+  { id: 'hint', label: 'التلميحات الإرشادية', labelEn: 'Guided Hints' },
+  { id: 'wrong', label: 'تصحيح الأخطاء برفق', labelEn: 'Gentle Corrective Guidance' },
+  { id: 'lesson-done', label: 'التهنئة بإنجاز الدرس', labelEn: 'Lesson Completion Cheers' },
+  { id: 'unit-done', label: 'رسالة ختامية للوحدة', labelEn: 'Unit Finale Message' }
 ];
 
-export function configureAudio({ getVolume, onNotify }) {
+export function getAudioCategories(lang = 'ar') {
+  return audioCategories.map(c => ({ id: c.id, label: lang === 'en' ? c.labelEn : c.label }));
+}
+
+export function configureAudio({ getVolume, getLang, onNotify }) {
   if (getVolume) volumeGetter = getVolume;
+  if (getLang) langGetter = getLang;
   if (onNotify) notifyFn = onNotify;
 }
 
@@ -119,8 +125,9 @@ export async function playSound(text, clip = '') {
   const map = await getClipMap();
   if (ticket !== soundTicket) return;
 
+  const lang = langGetter();
   const vol = volumeGetter();
-  const mappedFile = clip && map[clip];
+  const mappedFile = clip && (lang === 'en' ? map[`${clip}-en`] : map[clip]);
   if (mappedFile && /^[a-zA-Z0-9_/-]+\.mp3$/.test(mappedFile)) {
     const el = new Audio('./assets/audio/' + mappedFile);
     el.volume = vol;
@@ -135,7 +142,7 @@ export async function playSound(text, clip = '') {
     el.onerror = () => {
       if (ticket !== soundTicket) return;
       activeAudio = null;
-      speakWithSynthesis(text, ticket, vol);
+      speakWithSynthesis(text, ticket, vol, lang);
     };
     try {
       isPlaying = true;
@@ -149,16 +156,17 @@ export async function playSound(text, clip = '') {
     }
   }
 
-  await speakWithSynthesis(text, ticket, vol);
+  await speakWithSynthesis(text, ticket, vol, lang);
 }
 
-async function speakWithSynthesis(text, ticket, vol) {
+async function speakWithSynthesis(text, ticket, vol, lang = 'ar') {
+  const isEn = lang === 'en';
   const synth = window.speechSynthesis;
   if (!synth) {
     isPlaying = false;
     isPaused = false;
     emitState();
-    notifyFn('الصوت غير متاح على هذا المتصفح. النص المكتوب متاح للقراءة أمامك.');
+    notifyFn(isEn ? 'Speech playback is unavailable here; the full text is shown on screen.' : 'الصوت غير متاح على هذا المتصفح. النص المكتوب متاح للقراءة أمامك.');
     return;
   }
   let voices = synth.getVoices();
@@ -171,13 +179,19 @@ async function speakWithSynthesis(text, ticket, vol) {
   }
   if (ticket !== soundTicket) return;
 
-  const arabic = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith('ar'));
-  const voice = arabic.find(v => /hoda|salma|zeina|layla|mariam|fatima|female|هُدى|سلمى/i.test(v.name)) || arabic[0];
+  const prefix = isEn ? 'en' : 'ar';
+  const matching = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith(prefix));
+  const voice = isEn
+    ? (matching.find(v => /aria|samantha|jenny|zira|karen|google|natural|female/i.test(v.name)) || matching[0])
+    : (matching.find(v => /hoda|salma|zeina|layla|mariam|fatima|female|هُدى|سلمى/i.test(v.name)) || matching[0]);
+
   if (!voice) {
     isPlaying = false;
     isPaused = false;
     emitState();
-    notifyFn('لا يتوفر صوت عربي في هذا المتصفح حاليًا؛ يمكنك قراءة النص المكتوب المرفق.');
+    notifyFn(isEn
+      ? 'No browser English voice is available right now; the written text remains visible.'
+      : 'لا يتوفر صوت عربي في هذا المتصفح حاليًا؛ يمكنك قراءة النص المكتوب المرفق.');
     return;
   }
 
@@ -185,7 +199,7 @@ async function speakWithSynthesis(text, ticket, vol) {
   utterance.voice = voice;
   utterance.lang = voice.lang;
   utterance.volume = vol;
-  utterance.rate = 0.92;
+  utterance.rate = isEn ? 0.96 : 0.92;
   utterance.pitch = 1.05;
   utterance.onstart = () => {
     if (ticket !== soundTicket) return;
@@ -205,7 +219,7 @@ async function speakWithSynthesis(text, ticket, vol) {
     isPaused = false;
     emitState();
     if (e.error !== 'interrupted' && e.error !== 'canceled') {
-      notifyFn('تعذّر تشغيل الصوت؛ النص المكتوب متاح للقراءة.');
+      notifyFn(isEn ? 'Speech playback could not start; written text is available.' : 'تعذّر تشغيل الصوت؛ النص المكتوب متاح للقراءة.');
     }
   };
   isPlaying = true;
@@ -225,9 +239,6 @@ export function playSfx(type = 'click') {
     if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
 
     const now = audioCtx.currentTime;
-    const gain = audioCtx.createGain();
-    gain.connect(audioCtx.destination);
-
     const tone = (freqStart, freqEnd, dur, wave = 'sine', offset = 0, peak = 0.14) => {
       const osc = audioCtx.createOscillator();
       const g = audioCtx.createGain();

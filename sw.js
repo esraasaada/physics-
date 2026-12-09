@@ -1,8 +1,10 @@
-const version = 'physics-pages-3';
+const version = 'physics-pages-4';
 const core = [
   './',
   './index.html',
   './app.js',
+  './i18n.js',
+  './cloud-sync.js',
   './physics.js',
   './content.js',
   './ocean3d.js',

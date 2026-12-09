@@ -38,24 +38,25 @@ export function destroyOceanScene() {
   }
 }
 
-export function mountOceanScene(container, { lite = false, reduce = false, onModeChange } = {}) {
+export function mountOceanScene(container, { lite = false, reduce = false, theme = 'light', lang = 'ar', onModeChange } = {}) {
   destroyOceanScene();
   if (!container) return;
 
   const use2D = lite || reduce;
   if (use2D) {
-    activeCleanup = mountOcean2D(container, { reduce, onModeChange });
+    activeCleanup = mountOcean2D(container, { reduce, theme, lang, onModeChange });
     return;
   }
 
   try {
-    activeCleanup = mountOceanWebGL(container, { onModeChange });
+    activeCleanup = mountOceanWebGL(container, { theme, lang, onModeChange });
   } catch {
-    activeCleanup = mountOcean2D(container, { reduce, onModeChange });
+    activeCleanup = mountOcean2D(container, { reduce, theme, lang, onModeChange });
   }
 }
 
-function mountOceanWebGL(container, { onModeChange } = {}) {
+function mountOceanWebGL(container, { theme = 'light', lang = 'ar', onModeChange } = {}) {
+  const isLight = theme !== 'dark';
   const isSoftwareGl = detectSoftwareGl();
   const width = Math.max(320, container.clientWidth || 1200);
   const height = Math.max(320, container.clientHeight || 560);
@@ -69,18 +70,23 @@ function mountOceanWebGL(container, { onModeChange } = {}) {
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = isLight ? 1.18 : 1.08;
   renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.className = 'ocean-canvas';
-  renderer.domElement.setAttribute('aria-label', 'مشهد بحري علمي ثلاثي الأبعاد يوضح الطفو والضغط والمكبس الهيدروليكي');
+  renderer.domElement.setAttribute(
+    'aria-label',
+    lang === 'en'
+      ? 'Interactive 3D marine physics world showing buoyancy, pressure, and hydraulic press'
+      : 'مشهد بحري علمي ثلاثي الأبعاد يوضح الطفو والضغط والمكبس الهيدروليكي'
+  );
 
   container.innerHTML = '';
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x051a2b);
-  scene.fog = new THREE.FogExp2(0x062034, 0.024);
+  scene.background = new THREE.Color(isLight ? 0xbae6fd : 0x051a2b);
+  scene.fog = new THREE.FogExp2(isLight ? 0x9be7f5 : 0x062034, isLight ? 0.017 : 0.024);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -106,10 +112,10 @@ function mountOceanWebGL(container, { onModeChange } = {}) {
   });
 
   // Three-point + hemisphere ocean lighting
-  const hemi = new THREE.HemisphereLight(0x88e6ff, 0x041a2b, 1.05);
+  const hemi = new THREE.HemisphereLight(isLight ? 0xf0f9ff : 0x88e6ff, isLight ? 0x0ea5e9 : 0x041a2b, isLight ? 1.4 : 1.05);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xfff1d0, 2.2);
+  const sun = new THREE.DirectionalLight(isLight ? 0xfffbeb : 0xfff1d0, isLight ? 2.6 : 2.2);
   sun.position.set(7, 13, 8);
   if (!isSoftwareGl) {
     sun.castShadow = true;
@@ -123,20 +129,20 @@ function mountOceanWebGL(container, { onModeChange } = {}) {
   }
   scene.add(sun);
 
-  const deepRim = new THREE.DirectionalLight(0x3adcc9, 0.85);
+  const deepRim = new THREE.DirectionalLight(isLight ? 0x2dd4bf : 0x3adcc9, isLight ? 1.15 : 0.85);
   deepRim.position.set(-8, -4, -6);
   scene.add(deepRim);
 
   // Materials
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x3b586d, metalness: 0.72, roughness: 0.28 });
-  const hullRedMat = new THREE.MeshStandardMaterial({ color: 0xb93c34, metalness: 0.25, roughness: 0.55 });
-  const whiteCabinMat = new THREE.MeshStandardMaterial({ color: 0xf1f7fa, metalness: 0.08, roughness: 0.4 });
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xf0be5f, metalness: 0.8, roughness: 0.22 });
-  const tealGlowMat = new THREE.MeshStandardMaterial({ color: 0x53e6d4, emissive: 0x26b6a8, emissiveIntensity: 0.8, roughness: 0.2 });
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0xc98b4b, metalness: 0.05, roughness: 0.78 });
-  const ironMat = new THREE.MeshStandardMaterial({ color: 0x52616e, metalness: 0.9, roughness: 0.24 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: isLight ? 0x476b85 : 0x3b586d, metalness: 0.65, roughness: 0.28 });
+  const hullRedMat = new THREE.MeshStandardMaterial({ color: 0xe14d43, metalness: 0.22, roughness: 0.45 });
+  const whiteCabinMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.06, roughness: 0.35 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.65, roughness: 0.24 });
+  const tealGlowMat = new THREE.MeshStandardMaterial({ color: 0x2dd4bf, emissive: 0x14b8a6, emissiveIntensity: isLight ? 0.55 : 0.8, roughness: 0.2 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0xd99b52, metalness: 0.05, roughness: 0.72 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.85, roughness: 0.25 });
 
-  // Seabed with gentle dunes
+  // Seabed with gentle sandy dunes
   const bedGeo = new THREE.PlaneGeometry(42, 24, 32, 16);
   bedGeo.rotateX(-Math.PI / 2);
   const bedPos = bedGeo.attributes.position;
@@ -145,7 +151,7 @@ function mountOceanWebGL(container, { onModeChange } = {}) {
     bedPos.setY(i, Math.sin(x * 0.45) * 0.24 + Math.cos(z * 0.6) * 0.16);
   }
   bedGeo.computeVertexNormals();
-  const bed = new THREE.Mesh(bedGeo, new THREE.MeshStandardMaterial({ color: 0x0b2a3c, roughness: 0.92, metalness: 0.04 }));
+  const bed = new THREE.Mesh(bedGeo, new THREE.MeshStandardMaterial({ color: isLight ? 0x3893b8 : 0x0b2a3c, roughness: 0.88, metalness: 0.04 }));
   bed.position.y = -4.6;
   bed.receiveShadow = true;
   scene.add(bed);
@@ -158,14 +164,14 @@ function mountOceanWebGL(container, { onModeChange } = {}) {
     baseWaterY[i] = waterGeo.attributes.position.getY(i);
   }
   const waterMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1598b4,
-    roughness: 0.14,
-    metalness: 0.06,
+    color: isLight ? 0x2dd4bf : 0x1598b4,
+    roughness: 0.12,
+    metalness: 0.05,
     transparent: true,
-    opacity: 0.68,
-    transmission: isSoftwareGl ? 0 : 0.38,
+    opacity: isLight ? 0.56 : 0.68,
+    transmission: isSoftwareGl ? 0 : 0.42,
     ior: 1.33,
-    clearcoat: 0.8,
+    clearcoat: 0.88,
     side: THREE.DoubleSide,
     depthWrite: false
   });
@@ -177,7 +183,7 @@ function mountOceanWebGL(container, { onModeChange } = {}) {
   // Underwater front depth tint volume
   const deepVolume = new THREE.Mesh(
     new THREE.BoxGeometry(36, 5.3, 16),
-    new THREE.MeshBasicMaterial({ color: 0x083852, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.BackSide })
+    new THREE.MeshBasicMaterial({ color: isLight ? 0x0284c7 : 0x083852, transparent: true, opacity: isLight ? 0.16 : 0.22, depthWrite: false, side: THREE.BackSide })
   );
   deepVolume.position.y = -1.9;
   scene.add(deepVolume);
@@ -524,7 +530,7 @@ function mountOceanWebGL(container, { onModeChange } = {}) {
     cancelAnimationFrame(frameId);
     clearTimeout(frameId);
     if (onModeChange) onModeChange('2d');
-    mountOcean2D(container, { reduce: false, onModeChange });
+    mountOcean2D(container, { reduce: false, theme, lang, onModeChange });
   };
   renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
@@ -554,10 +560,16 @@ function mountOceanWebGL(container, { onModeChange } = {}) {
   };
 }
 
-function mountOcean2D(container, { reduce = false } = {}) {
+function mountOcean2D(container, { reduce = false, theme = 'light', lang = 'ar' } = {}) {
+  const isLight = theme !== 'dark';
   const canvas = document.createElement('canvas');
   canvas.className = 'ocean-canvas';
-  canvas.setAttribute('aria-label', 'مشهد بحري علمي تفاعلي يوضح الطفو والضغط والمكبس الهيدروليكي');
+  canvas.setAttribute(
+    'aria-label',
+    lang === 'en'
+      ? 'Interactive marine physics scene showing buoyancy, pressure, and hydraulic press'
+      : 'مشهد بحري علمي تفاعلي يوضح الطفو والضغط والمكبس الهيدروليكي'
+  );
   container.innerHTML = '';
   container.appendChild(canvas);
 
@@ -588,15 +600,15 @@ function mountOcean2D(container, { reduce = false } = {}) {
     // Sky & ocean gradient
     const waterY = h * 0.42;
     const sky = ctx.createLinearGradient(0, 0, 0, waterY);
-    sky.addColorStop(0, '#041421');
-    sky.addColorStop(1, '#0d3b54');
+    sky.addColorStop(0, isLight ? '#e0f2fe' : '#041421');
+    sky.addColorStop(1, isLight ? '#7dd3fc' : '#0d3b54');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, waterY);
 
     const sea = ctx.createLinearGradient(0, waterY, 0, h);
-    sea.addColorStop(0, '#0f6a86');
-    sea.addColorStop(0.45, '#093c57');
-    sea.addColorStop(1, '#041725');
+    sea.addColorStop(0, isLight ? '#2dd4bf' : '#0f6a86');
+    sea.addColorStop(0.45, isLight ? '#0ea5e9' : '#093c57');
+    sea.addColorStop(1, isLight ? '#0369a1' : '#041725');
     ctx.fillStyle = sea;
     ctx.fillRect(0, waterY, w, h - waterY);
 

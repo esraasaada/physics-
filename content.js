@@ -169,7 +169,11 @@ export function checkResponse(question, value) {
     const answers = String(value).split('|').map(v => v.trim());
     return (
       answers.length === task.expected.length &&
-      answers.every((v, i) => v === task.expected[i] || (question.id === '1-6' && v === 'مساحة'))
+      answers.every(
+        (v, i) =>
+          v === task.expected[i] ||
+          (question.id === '1-6' && ['مساحة', 'المساحة', 'area'].includes(v.toLowerCase()))
+      )
     );
   }
   if (question.hotspot) {

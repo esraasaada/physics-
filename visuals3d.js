@@ -45,27 +45,28 @@ function clearScene(scene) {
   }
 }
 
-function setupCartoonStudioLighting(scene, bgColor, fogColor) {
+function setupCartoonStudioLighting(scene, bgColor, fogColor, theme = 'light') {
+  const isLight = theme !== 'dark';
   scene.background = new THREE.Color(bgColor);
-  if (fogColor) scene.fog = new THREE.FogExp2(fogColor, 0.032);
+  if (fogColor) scene.fog = new THREE.FogExp2(fogColor, isLight ? 0.018 : 0.032);
   else scene.fog = null;
 
-  const hemi = new THREE.HemisphereLight(0xeefaff, 0x16425b, 1.15);
+  const hemi = new THREE.HemisphereLight(isLight ? 0xffffff : 0xeefaff, isLight ? 0x93c5fd : 0x16425b, isLight ? 1.45 : 1.15);
   scene.add(hemi);
 
-  const key = new THREE.DirectionalLight(0xfff6e5, 1.85);
+  const key = new THREE.DirectionalLight(0xfffaf0, isLight ? 2.15 : 1.85);
   key.position.set(5.5, 8, 6.5);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
   scene.add(key);
 
-  const rim = new THREE.DirectionalLight(0x63f2e3, 0.85);
+  const rim = new THREE.DirectionalLight(isLight ? 0x2dd4bf : 0x63f2e3, isLight ? 1.0 : 0.85);
   rim.position.set(-6, 4, -5);
   scene.add(rim);
 
   const floor = new THREE.Mesh(
     new THREE.CylinderGeometry(9, 9, 0.3, 40),
-    new THREE.MeshStandardMaterial({ color: 0x0e3147, roughness: 0.75, metalness: 0.08 })
+    new THREE.MeshStandardMaterial({ color: isLight ? 0xbbe6f7 : 0x0e3147, roughness: 0.7, metalness: 0.06 })
   );
   floor.position.y = -2.15;
   floor.receiveShadow = true;
@@ -347,9 +348,9 @@ function addEurekaCrownScene(scene, variant = 0) {
   scene.add(cup, caught);
 }
 
-function buildSceneByKey(scene, camera, key, variant = 0) {
-  // Unique camera angle + color palette + 3D props per game & per question!
-  const palettes = [
+function buildSceneByKey(scene, camera, key, variant = 0, theme = 'light') {
+  const isLight = theme !== 'dark';
+  const darkPalettes = [
     [0x092438, 0x092438],
     [0x0d2d45, 0x0d2d45],
     [0x152c4a, 0x152c4a],
@@ -357,14 +358,24 @@ function buildSceneByKey(scene, camera, key, variant = 0) {
     [0x0c3040, 0x0c3040],
     [0x1d2d40, 0x1d2d40]
   ];
+  const lightPalettes = [
+    [0xdcf3ff, 0xdcf3ff],
+    [0xd2faf3, 0xd2faf3],
+    [0xeae4ff, 0xeae4ff],
+    [0xfef5d6, 0xfef5d6],
+    [0xffe8ee, 0xffe8ee],
+    [0xe0f2fe, 0xe0f2fe]
+  ];
+  const palettes = isLight ? lightPalettes : darkPalettes;
   const pal = palettes[(key.charCodeAt(key.length - 1) + variant) % palettes.length];
-  setupCartoonStudioLighting(scene, pal[0], pal[1]);
+  const bg = col => (isLight ? pal[0] : col);
+  setupCartoonStudioLighting(scene, pal[0], pal[1], theme);
   camera.position.set(0.6 + (variant % 3) * 0.45, 1.35 + (variant % 2) * 0.4, 6.2);
   camera.lookAt(0, -0.35, 0);
 
   // Game scenes (12 unique designs)
   if (key === 'game-0-0') {
-    setupCartoonStudioLighting(scene, 0x062338, 0x062338);
+    setupCartoonStudioLighting(scene, bg(0x062338), bg(0x062338), theme);
     addTank(scene, 5.4, 3.3, 2.4, 0x119ec2, 0.86, -0.3);
     addDiver3D(scene, -0.3, -0.55, 0xf2b949);
     addBubbles(scene, 14, 4.4, -1.5, 1.0, 3);
@@ -373,20 +384,20 @@ function buildSceneByKey(scene, camera, key, variant = 0) {
     return;
   }
   if (key === 'game-0-1') {
-    setupCartoonStudioLighting(scene, 0x0e2a42, 0x0e2a42);
+    setupCartoonStudioLighting(scene, bg(0x0e2a42), bg(0x0e2a42), theme);
     addDam3D(scene, true);
     addBubbles(scene, 6, 2.0, -1.5, 0.3, 7);
     camera.position.set(1.2, 1.4, 6.4);
     return;
   }
   if (key === 'game-0-2') {
-    setupCartoonStudioLighting(scene, 0x16294a, 0x16294a);
+    setupCartoonStudioLighting(scene, bg(0x16294a), bg(0x16294a), theme);
     addLabDensityScene(scene, 1);
     camera.position.set(-0.5, 1.5, 5.8);
     return;
   }
   if (key === 'game-0-3') {
-    setupCartoonStudioLighting(scene, 0x1a2240, 0x1a2240);
+    setupCartoonStudioLighting(scene, bg(0x1a2240), bg(0x1a2240), theme);
     addBarometerScene(scene, 0);
     const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.16, 24), mat(0x53e6d4, { emissive: 0x188c80 }));
     dial.rotation.x = Math.PI / 2;
@@ -396,7 +407,7 @@ function buildSceneByKey(scene, camera, key, variant = 0) {
     return;
   }
   if (key === 'game-1-0') {
-    setupCartoonStudioLighting(scene, 0x122b3d, 0x122b3d);
+    setupCartoonStudioLighting(scene, bg(0x122b3d), bg(0x122b3d), theme);
     addHydraulicPress3D(scene, { liftH: 0.85, carColor: 0xef5b47 });
     addArrow3D(scene, -1.35, 1.05, 0, -1, 0x53e6d4, 0.65);
     addArrow3D(scene, 1.15, 1.45, 0, 1, 0xefbc65, 0.75);
@@ -404,19 +415,19 @@ function buildSceneByKey(scene, camera, key, variant = 0) {
     return;
   }
   if (key === 'game-1-1') {
-    setupCartoonStudioLighting(scene, 0x23243b, 0x23243b);
+    setupCartoonStudioLighting(scene, bg(0x23243b), bg(0x23243b), theme);
     addHydraulicPress3D(scene, { liftH: 0.15, carColor: 0x6ba2e6, fluidColor: 0x25a9c9, showBubble: true });
     camera.position.set(-0.6, 0.9, 5.8);
     return;
   }
   if (key === 'game-1-2') {
-    setupCartoonStudioLighting(scene, 0x102945, 0x102945);
+    setupCartoonStudioLighting(scene, bg(0x102945), bg(0x102945), theme);
     addHydraulicPress3D(scene, { leftW: 0.45, rightW: 1.45, liftH: 0.65, carColor: 0x52d9c8, fluidColor: 0x2c8fe6 });
     camera.position.set(0.9, 1.5, 6.3);
     return;
   }
   if (key === 'game-1-3') {
-    setupCartoonStudioLighting(scene, 0x1c2c3d, 0x1c2c3d);
+    setupCartoonStudioLighting(scene, bg(0x1c2c3d), bg(0x1c2c3d), theme);
     addHydraulicPress3D(scene, { leftW: 0.55, rightW: 1.05, liftH: 0.5, carColor: 0xf4b942 });
     const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.18, 14, 24), mat(0x2f4354, { metalness: 0.5 }));
     wheel.position.set(-2.3, 0.1, 0.4);
@@ -425,7 +436,7 @@ function buildSceneByKey(scene, camera, key, variant = 0) {
     return;
   }
   if (key === 'game-2-0') {
-    setupCartoonStudioLighting(scene, 0x0a2c40, 0x0a2c40);
+    setupCartoonStudioLighting(scene, bg(0x0a2c40), bg(0x0a2c40), theme);
     const { fluidTop, tankBottom } = addTank(scene, 4.8, 3.0, 2.3, 0x1cb2d6, 0.76, -0.4);
     const wood = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.65, 0.85), mat(0xdfa156));
     wood.position.set(-1.15, fluidTop - 0.08, 0);
@@ -439,7 +450,7 @@ function buildSceneByKey(scene, camera, key, variant = 0) {
     return;
   }
   if (key === 'game-2-1') {
-    setupCartoonStudioLighting(scene, 0x0b2a47, 0x0b2a47);
+    setupCartoonStudioLighting(scene, bg(0x0b2a47), bg(0x0b2a47), theme);
     addTank(scene, 5.4, 2.5, 2.8, 0x189ec7, 0.65, -0.65);
     addBoat3D(scene, 7, 0.03, 0, 0.12);
     addArrow3D(scene, -2.0, -0.1, 0.8, 1, 0x53e6d4, 0.85);
@@ -447,7 +458,7 @@ function buildSceneByKey(scene, camera, key, variant = 0) {
     return;
   }
   if (key === 'game-2-2') {
-    setupCartoonStudioLighting(scene, 0x051c2e, 0x051c2e);
+    setupCartoonStudioLighting(scene, bg(0x051c2e), bg(0x051c2e), theme);
     addTank(scene, 5.4, 3.2, 2.4, 0x107da1, 0.88, -0.35);
     addSubmarine3D(scene, -0.25, 0xf2bf49);
     addBubbles(scene, 16, 4.4, -1.6, 0.9, 19);
@@ -455,7 +466,7 @@ function buildSceneByKey(scene, camera, key, variant = 0) {
     return;
   }
   if (key === 'game-2-3') {
-    setupCartoonStudioLighting(scene, 0x142b44, 0x142b44);
+    setupCartoonStudioLighting(scene, bg(0x142b44), bg(0x142b44), theme);
     addEurekaCrownScene(scene, 0);
     camera.position.set(0.6, 1.25, 6.1);
     return;
@@ -569,13 +580,13 @@ function buildSceneByKey(scene, camera, key, variant = 0) {
   addEurekaCrownScene(scene, variant);
 }
 
-export function renderVisualToDataUrl(key, variant = 0) {
-  const cacheKey = `${key}:${variant}`;
+export function renderVisualToDataUrl(key, variant = 0, theme = 'light') {
+  const cacheKey = `${key}:${variant}:${theme}`;
   if (renderCache.has(cacheKey)) return renderCache.get(cacheKey);
   const ctx = getWebGLContext();
   if (!ctx) return null;
   clearScene(ctx.scene);
-  buildSceneByKey(ctx.scene, ctx.camera, key, variant);
+  buildSceneByKey(ctx.scene, ctx.camera, key, variant, theme);
   ctx.renderer.render(ctx.scene, ctx.camera);
   const dataUrl = ctx.renderer.domElement.toDataURL('image/png');
   renderCache.set(cacheKey, dataUrl);
@@ -583,14 +594,23 @@ export function renderVisualToDataUrl(key, variant = 0) {
 }
 
 // Crisp unique 3D-shaded SVG fallback / instant SSR-ready graphic (never repeats)
-export function fallback3DSvg(key, altText = 'شكل علمي ثلاثي الأبعاد', paletteIdx = 0) {
-  const palettes = [
-    ['#0b2c44', '#166682', '#53e6d4', '#efbc65'],
-    ['#132a47', '#205b85', '#7be3f5', '#ffcb6b'],
-    ['#1d2642', '#314e82', '#82e6d9', '#f7b267'],
-    ['#0c333c', '#18757a', '#6bf0d8', '#ffd275'],
-    ['#21293d', '#3e5478', '#75d6ff', '#f2a65a']
-  ];
+export function fallback3DSvg(key, altText = 'شكل علمي ثلاثي الأبعاد', paletteIdx = 0, theme = 'light') {
+  const isLight = theme !== 'dark';
+  const palettes = isLight
+    ? [
+        ['#e0f2fe', '#bae6fd', '#0284c7', '#f59e0b'],
+        ['#ccfbf1', '#99f6e4', '#0d9488', '#f59e0b'],
+        ['#ede9fe', '#ddd6fe', '#7c3aed', '#ec4899'],
+        ['#fef3c7', '#fde68a', '#0284c7', '#d97706'],
+        ['#fce7f3', '#fbcfe8', '#0ea5e9', '#be185d']
+      ]
+    : [
+        ['#0b2c44', '#166682', '#53e6d4', '#efbc65'],
+        ['#132a47', '#205b85', '#7be3f5', '#ffcb6b'],
+        ['#1d2642', '#314e82', '#82e6d9', '#f7b267'],
+        ['#0c333c', '#18757a', '#6bf0d8', '#ffd275'],
+        ['#21293d', '#3e5478', '#75d6ff', '#f2a65a']
+      ];
   const [bg1, bg2, c1, c2] = palettes[(paletteIdx + key.length) % palettes.length];
   let seed = 0;
   for (let k = 0; k < key.length; k++) seed = (seed * 31 + key.charCodeAt(k)) % 997;
@@ -599,8 +619,8 @@ export function fallback3DSvg(key, altText = 'شكل علمي ثلاثي الأ�
   if (key.includes('-1-')) {
     bodySvg = `
       <rect x="75" y="138" width="210" height="30" rx="8" fill="${c1}" opacity="0.72"/>
-      <rect x="85" y="75" width="38" height="72" rx="6" fill="#ccefff" opacity="0.4"/>
-      <rect x="200" y="65" width="76" height="82" rx="8" fill="#ccefff" opacity="0.4"/>
+      <rect x="85" y="75" width="38" height="72" rx="6" fill="#ccefff" opacity="0.55"/>
+      <rect x="200" y="65" width="76" height="82" rx="8" fill="#ccefff" opacity="0.55"/>
       <rect x="88" y="88" width="32" height="12" rx="3" fill="${c1}"/>
       <rect x="204" y="80" width="68" height="14" rx="3" fill="${c2}"/>
       <rect x="212" y="54" width="52" height="24" rx="8" fill="#eb5a46"/>
@@ -608,58 +628,59 @@ export function fallback3DSvg(key, altText = 'شكل علمي ثلاثي الأ�
       <path d="M238 48 v-24 m-8 10 l8 -10 l8 10" stroke="${c2}" stroke-width="3.5" fill="none" stroke-linecap="round"/>`;
   } else if (key.includes('-2-')) {
     bodySvg = `
-      <rect x="55" y="78" width="250" height="96" rx="12" fill="${c1}" opacity="0.22" stroke="${c1}" stroke-width="2"/>
-      <path d="M55 96 Q115 86 180 96 T305 96 V174 H55 Z" fill="${c1}" opacity="0.42"/>
-      <path d="M115 78 L138 112 H222 L245 78 Z" fill="#e6f4fa" stroke="${c2}" stroke-width="3"/>
+      <rect x="55" y="78" width="250" height="96" rx="12" fill="${c1}" opacity="0.24" stroke="${c1}" stroke-width="2"/>
+      <path d="M55 96 Q115 86 180 96 T305 96 V174 H55 Z" fill="${c1}" opacity="0.45"/>
+      <path d="M115 78 L138 112 H222 L245 78 Z" fill="#ffffff" stroke="${c2}" stroke-width="3"/>
       <circle cx="160" cy="84" r="7" fill="${c2}"/><circle cx="180" cy="84" r="7" fill="${c2}"/><circle cx="200" cy="84" r="7" fill="${c2}"/>
       <path d="M180 144 v-28 m-8 10 l8 -10 l8 10" stroke="${c1}" stroke-width="3.5" fill="none" stroke-linecap="round"/>`;
   } else {
     const cx1 = 110 + (seed % 50);
     const cy1 = 88 + (seed % 34);
     bodySvg = `
-      <rect x="65" y="56" width="230" height="118" rx="14" fill="${c1}" opacity="0.18" stroke="${c1}" stroke-width="2"/>
-      <path d="M65 82 Q130 72 180 82 T295 82 V174 H65 Z" fill="${c1}" opacity="0.45"/>
+      <rect x="65" y="56" width="230" height="118" rx="14" fill="${c1}" opacity="0.2" stroke="${c1}" stroke-width="2"/>
+      <path d="M65 82 Q130 72 180 82 T295 82 V174 H65 Z" fill="${c1}" opacity="0.46"/>
       <circle cx="${cx1}" cy="${cy1}" r="16" fill="${c2}"/>
       <circle cx="${360 - cx1}" cy="${cy1 + 14}" r="11" fill="${c1}" opacity="0.88"/>
-      <circle cx="${180}" cy="${145 - (seed % 20)}" r="6" fill="#fff" opacity="0.7"/>`;
+      <circle cx="${180}" cy="${145 - (seed % 20)}" r="6" fill="#fff" opacity="0.78"/>`;
   }
 
-  return `<svg class="vis3d-svg" viewBox="0 0 360 214" role="img" aria-label="${altText.replace(/"/g, '&quot;')}"><defs><linearGradient id="g-${seed}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs><rect width="360" height="214" rx="16" fill="url(#g-${seed})"/>${bodySvg}</svg>`;
+  return `<svg class="vis3d-svg" viewBox="0 0 360 214" role="img" aria-label="${altText.replace(/"/g, '&quot;')}"><defs><linearGradient id="g-${seed}-${theme}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs><rect width="360" height="214" rx="16" fill="url(#g-${seed}-${theme})"/>${bodySvg}</svg>`;
 }
 
-export function render3DVisualBox({ key, alt, variant = 0, zoomable = false, hotspot = null, extraClass = '' }) {
-  const safeAlt = String(alt || 'مجسم ثلاثي الأبعاد').replace(/"/g, '&quot;');
-  const fallback = fallback3DSvg(key, alt, variant);
+export function render3DVisualBox({ key, alt, variant = 0, zoomable = false, hotspot = null, extraClass = '', theme = 'light', lang = 'ar' }) {
+  const safeAlt = String(alt || (lang === 'en' ? '3D scientific illustration' : 'مجسم ثلاثي الأبعاد')).replace(/"/g, '&quot;');
+  const fallback = fallback3DSvg(key, alt, variant, theme);
+  const zoomTxt = lang === 'en' ? 'Zoom Visual' : 'تكبير الشكل';
   return `
     <figure class="vis3d-box ${extraClass} ${zoomable ? 'is-zoomable' : ''} ${hotspot ? 'is-hotspot' : ''}" data-vis3d-key="${key}" data-vis3d-variant="${variant}">
       <div class="vis3d-stage" ${hotspot ? `data-hotspot-board="${hotspot.id}"` : ''}>
         ${fallback}
         ${hotspot ? `<div class="hotspot-targets">${hotspot.zones.map(z => `<button type="button" class="hotspot-pin" style="left:${z.x}%;top:${z.y}%" data-hotspot-pick="${z.value}" aria-label="${z.label}"></button>`).join('')}</div>` : ''}
       </div>
-      ${zoomable ? `<button type="button" class="vis3d-zoom-btn" data-zoom-vis="${key}" data-zoom-variant="${variant}" data-zoom-alt="${safeAlt}" aria-label="تكبير الصورة">تكبير الشكل</button>` : ''}
+      ${zoomable ? `<button type="button" class="vis3d-zoom-btn" data-zoom-vis="${key}" data-zoom-variant="${variant}" data-zoom-alt="${safeAlt}" aria-label="${zoomTxt}">${zoomTxt}</button>` : ''}
     </figure>`;
 }
 
-export function hydrateVisuals3d(root = document, liteMode = false) {
+export function hydrateVisuals3d(root = document, liteMode = false, theme = 'light') {
   if (liteMode) return;
   const boxes = [...root.querySelectorAll('[data-vis3d-key]')];
   if (!boxes.length) return;
   for (const box of boxes) {
-    if (box.dataset.hydrated === '1') continue;
+    if (box.dataset.hydrated === theme) continue;
     const key = box.dataset.vis3dKey;
     const variant = Number(box.dataset.vis3dVariant || 0);
-    const dataUrl = renderVisualToDataUrl(key, variant);
+    const dataUrl = renderVisualToDataUrl(key, variant, theme);
     if (dataUrl) {
       const stage = box.querySelector('.vis3d-stage');
-      const oldSvg = stage?.querySelector('.vis3d-svg');
-      if (stage && oldSvg) {
+      const oldNode = stage?.querySelector('.vis3d-svg, .vis3d-img');
+      if (stage && oldNode) {
         const img = document.createElement('img');
         img.src = dataUrl;
-        img.alt = oldSvg.getAttribute('aria-label') || 'رسم توضيحي ثلاثي الأبعاد';
+        img.alt = oldNode.getAttribute('alt') || oldNode.getAttribute('aria-label') || '3D illustration';
         img.className = 'vis3d-img';
         img.loading = 'lazy';
-        oldSvg.replaceWith(img);
-        box.dataset.hydrated = '1';
+        oldNode.replaceWith(img);
+        box.dataset.hydrated = theme;
       }
     }
   }
